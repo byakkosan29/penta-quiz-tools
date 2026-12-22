@@ -71,6 +71,21 @@
   const fileName = () => (quiz.title.trim().replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'quiz').slice(0, 60);
   const WORD = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
+  // Uses the copy event, which also works when the app is opened from a file.
+  function copyDoc(withKey) {
+    let ok = false;
+    const onCopy = (e) => {
+      e.clipboardData.setData('text/html', Docx.html(quiz, t, withKey));
+      e.clipboardData.setData('text/plain', Docx.plain(quiz, t, withKey));
+      e.preventDefault();
+      ok = true;
+    };
+    document.addEventListener('copy', onCopy);
+    try { document.execCommand('copy'); } catch { ok = false; }
+    document.removeEventListener('copy', onCopy);
+    document.getElementById('copystate').textContent = t(ok ? 'copied' : 'copyFail');
+  }
+
   async function openFile(input) {
     const file = input.files[0];
     input.value = '';
@@ -128,11 +143,24 @@
       [list[n], list[n + d]] = [list[n + d], list[n]];
       attempt = null; save(); redraw();
     };
+    const suggest = h('details', { class: 'suggest' }, h('summary', {}, t('suggest')),
+      Starters.list(q.type, lang).map((text) => btn(text, () => {
+        if (q.text.trim() && !confirm(t('confirmReplace'))) return;
+        const box = el.querySelector('#' + q.id + '-text');
+        q.text = box.value = text;
+        suggest.open = false;
+        touch();
+        box.focus();
+        const at = text.indexOf(Starters.BLANK);
+        if (at >= 0) box.setSelectionRange(at, at + Starters.BLANK.length);
+      }, 'starter')));
+
     el.append(
       h('div', { class: 'cardhead' },
         h('h2', {}, `${n + 1}. ${t(q.type)}`),
         field(t('pointsLabel'), h('input', { type: 'number', class: 'points', min: '0', max: '1000', step: '1', value: String(q.points), oninput: (e) => { q.points = Math.max(0, Number(e.target.value) || 0); touch(); } }))),
       field(t('question'), area(q.text, (v) => { q.text = v; touch(); }, { id: q.id + '-text' })),
+      suggest,
       ...body,
       h('ul', { class: 'problems' }),
       h('div', { class: 'row' },
@@ -162,11 +190,14 @@
         btn(t('open'), () => picker.click()),
         btn(t('paper'), () => download(fileName() + ' - ' + (lang === 'en' ? 'questions' : 'soal') + '.docx', Docx.build(quiz, t, false), WORD)),
         btn(t('key'), () => download(fileName() + ' - ' + (lang === 'en' ? 'ANSWER KEY' : 'KUNCI') + '.docx', Docx.build(quiz, t, true), WORD)),
+        btn(t('copyPaper'), () => copyDoc(false)),
+        btn(t('copyKey'), () => copyDoc(true)),
         btn(t('newQuiz'), () => {
           if (quiz.questions.length && !confirm(t('confirmNew'))) return;
           quiz = Core.newQuiz(); attempt = null; save(); render();
         }, 'quiet'),
         picker),
+      h('p', { id: 'copystate', class: 'copystate', role: 'status' }),
       h('p', { class: 'hint' }, t('fileWarn') + ' ' + t('draftNote')),
       h('section', { class: 'card' },
         field(t('title'), h('input', { type: 'text', value: quiz.title, oninput: (e) => { quiz.title = e.target.value; changed(); } })),

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-oXHqm9x6mBueMSvofSMfSykliStisH2T0OJuwSpthNQ='; style-src 'sha256-AULwC16A8dWynfD/rcsZvAyOcJ491Y4XTXeAMwtDmwg='; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-OrBTPgHHxAwScb7dsuIYkIOAm/jq6/bjRP/+wuO8vzA='; style-src 'sha256-19WA+DZ5bVdBxqHRAYG3knZg/4E4fVMkSGuIkD9JG5Y='; img-src data:; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <title>Penta Quiz Tools</title>
 <style>/* Exam paper: white sheets on a grey-green desk, blue pen ink, red marking pen. */
@@ -57,6 +57,9 @@ details[open] summary::before { content: "▾"; }
 .stamp.pass { color: var(--green); }
 .stamp.fail { color: var(--red); }
 .stamp.pending { color: var(--pen); }
+.suggest button.starter { display: block; width: 100%; text-align: left; margin: 6px 0; }
+.copystate { font-weight: 600; color: var(--pen); margin: 8px 0 0; }
+.copystate:empty { display: none; }
 </style>
 </head>
 <body>
@@ -126,6 +129,7 @@ details[open] summary::before { content: "▾"; }
   function problems(q) {
     const out = [];
     if (!q.text.trim()) out.push('noText');
+    if (q.text.includes('[___]')) out.push('blank');
     if (q.choices) {
       const filled = q.choices.filter((c) => c.trim());
       if (filled.length < 2) out.push('fewChoices');
@@ -196,7 +200,8 @@ details[open] summary::before { content: "▾"; }
   if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);
 
-// Writes Word (.docx) files with no libraries: question paper and answer key.
+// Question paper and answer key: Word (.docx) files, and HTML to paste into Google Docs.
+// No libraries. Both come from content(), so they always show the same lines.
 (function (root) {
   'use strict';
   const enc = new TextEncoder();
@@ -260,32 +265,49 @@ details[open] summary::before { content: "▾"; }
   const letter = (i) => String.fromCharCode(65 + (i % 26));
 
   // withKey false = paper for takers: no correct answers anywhere in the file.
-  function build(quiz, t, withKey) {
-    const body = [para(quiz.title || t('untitled'), { bold: true, size: 32, after: 120 })];
-    if (withKey) body.push(para(t('keyHeading'), { bold: true }));
+  function content(quiz, t, withKey) {
+    const body = [];
+    const add = (text, opt = {}) => body.push({ text: String(text), opt });
+    add(quiz.title || t('untitled'), { bold: true, size: 32, after: 120 });
+    if (withKey) add(t('keyHeading'), { bold: true });
     else {
-      body.push(para(`${t('name')}: ______________________    ${t('staffId')}: ______________`, { before: 120 }));
-      body.push(para(`${t('date')}: ______________`, { after: 120 }));
+      add(`${t('name')}: ______________________    ${t('staffId')}: ______________`, { before: 120 });
+      add(`${t('date')}: ______________`, { after: 120 });
     }
-    if (quiz.instructions.trim()) body.push(para(quiz.instructions, { after: 120 }));
+    if (quiz.instructions.trim()) add(quiz.instructions, { after: 120 });
     quiz.questions.forEach((q, n) => {
-      body.push(para(`${n + 1}. ${q.text}  (${q.points} ${t('points')})`, { bold: true, before: 160, keep: true }));
+      add(`${n + 1}. ${q.text}  (${q.points} ${t('points')})`, { bold: true, before: 160, keep: true });
       if (q.choices) {
-        if (q.type === 'multi' && !withKey) body.push(para(t('chooseAll'), { indent: 360 }));
+        if (q.type === 'multi' && !withKey) add(t('chooseAll'), { indent: 360 });
         q.choices.forEach((c, i) => {
           const mark = withKey && q.correct.includes(i);
-          body.push(para(`${letter(i)}. ${c}${mark ? '  ✔' : ''}`, { indent: 360, bold: mark }));
+          add(`${letter(i)}. ${c}${mark ? '  ✔' : ''}`, { indent: 360, bold: mark });
         });
       } else if (q.type === 'truefalse') {
-        body.push(para(withKey ? (q.correct === null ? '-' : t(q.correct ? 'true' : 'false')) : `${t('true')}  /  ${t('false')}`, { indent: 360, bold: withKey }));
+        add(withKey ? (q.correct === null ? '-' : t(q.correct ? 'true' : 'false')) : `${t('true')}  /  ${t('false')}`, { indent: 360, bold: withKey });
       } else if (q.type === 'short') {
-        body.push(para(withKey ? q.accepted.filter((a) => a.trim()).join('  |  ') : '______________________________', { indent: 360, bold: withKey }));
+        add(withKey ? q.accepted.filter((a) => a.trim()).join('  |  ') : '______________________________', { indent: 360, bold: withKey });
       } else if (withKey) {
-        body.push(para(q.guide || t('markByHand'), { indent: 360 }));
+        add(q.guide || t('markByHand'), { indent: 360 });
       } else {
-        for (let i = 0; i < 6; i++) body.push(para('_______________________________________________________________________', { indent: 360, before: 120 }));
+        for (let i = 0; i < 6; i++) add('_______________________________________________________________________', { indent: 360, before: 120 });
       }
     });
+    return body;
+  }
+
+  // For the clipboard. Sizes are half points, indents are twentieths of a point.
+  function html(quiz, t, withKey) {
+    return '<meta charset="utf-8">' + content(quiz, t, withKey).map(({ text, opt }) =>
+      `<p style="font-family:Arial;font-size:${(opt.size || 22) / 2}pt;font-weight:${opt.bold ? 'bold' : 'normal'};` +
+      `margin:${(opt.before || 0) / 20}pt 0 ${(opt.after ?? 60) / 20}pt ${(opt.indent || 0) / 20}pt">` +
+      `${xml(text).replace(/\n/g, '<br>')}</p>`).join('');
+  }
+
+  const plain = (quiz, t, withKey) => content(quiz, t, withKey).map((l) => l.text).join('\n');
+
+  function build(quiz, t, withKey) {
+    const body = content(quiz, t, withKey).map((l) => para(l.text, l.opt));
     const ns = 'http://schemas.openxmlformats.org';
     return zip([
       ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="${ns}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`],
@@ -294,7 +316,7 @@ details[open] summary::before { content: "▾"; }
     ]);
   }
 
-  const api = { build, zip, xml };
+  const api = { build, html, plain, zip, xml };
   if (typeof module !== 'undefined') module.exports = api; else root.Docx = api;
 })(this);
 
@@ -343,6 +365,13 @@ details[open] summary::before { content: "▾"; }
     true: ['Benar', 'True'],
     false: ['Salah', 'False'],
     noText: ['Teks soal masih kosong.', 'The question text is empty.'],
+    blank: ['Isi bagian [___] pada soal.', 'Fill in the [___] in the question.'],
+    suggest: ['Saran soal', 'Suggest'],
+    confirmReplace: ['Ganti teks soal yang sudah ada?', 'Replace the text already in the question?'],
+    copyPaper: ['Salin lembar soal (Google Docs)', 'Copy question paper (Google Docs)'],
+    copyKey: ['Salin kunci jawaban (Google Docs)', 'Copy answer key (Google Docs)'],
+    copied: ['Tersalin. Buka Google Doc baru (docs.new) lalu tempel.', 'Copied. Open a new Google Doc (docs.new) and paste.'],
+    copyFail: ['Gagal menyalin. Pakai tombol Word.', 'Copy failed. Use the Word button.'],
     fewChoices: ['Isi minimal 2 pilihan.', 'Fill at least 2 choices.'],
     emptyChoice: ['Ada pilihan kosong. Isi atau hapus.', 'A choice is empty. Fill or remove it.'],
     sameChoice: ['Ada pilihan yang sama.', 'Two choices are the same.'],
@@ -386,6 +415,59 @@ details[open] summary::before { content: "▾"; }
   };
   const api = { T, make };
   if (typeof module !== 'undefined') module.exports = api; else root.I18n = api;
+})(this);
+
+// Ready question patterns. The blank [___] must be filled before the quiz can be used.
+(function (root) {
+  'use strict';
+  // [Indonesian, English]
+  const choice = [
+    ['Apa tujuan dari [___]?', 'What is the purpose of [___]?'],
+    ['Manakah yang termasuk [___]?', 'Which of these is part of [___]?'],
+    ['Manakah yang BUKAN termasuk [___]?', 'Which of these is NOT part of [___]?'],
+    ['Apa yang harus dilakukan pertama kali saat [___]?', 'What must you do first when [___]?'],
+    ['Siapa yang bertanggung jawab atas [___]?', 'Who is responsible for [___]?'],
+    ['Apa akibatnya jika [___]?', 'What happens if [___]?']
+  ];
+  const STARTERS = {
+    single: choice,
+    multi: [
+      ['Manakah saja yang termasuk [___]?', 'Which of these belong to [___]?'],
+      ['Apa saja yang wajib disiapkan sebelum [___]?', 'What must be ready before [___]?'],
+      ['Apa saja yang harus diperiksa saat [___]?', 'What must be checked when [___]?'],
+      ['Apa saja tanda-tanda [___]?', 'What are the signs of [___]?'],
+      ['Manakah saja yang dilarang saat [___]?', 'Which actions are not allowed when [___]?'],
+      ['Siapa saja yang harus diberi tahu jika [___]?', 'Who must be told if [___]?']
+    ],
+    truefalse: [
+      ['[___] wajib dilakukan sebelum bekerja.', '[___] must be done before work starts.'],
+      ['[___] boleh dilakukan tanpa izin atasan.', '[___] is allowed without a supervisor\'s permission.'],
+      ['Jika [___], pekerjaan harus dihentikan.', 'If [___], work must stop.'],
+      ['[___] hanya tanggung jawab atasan.', '[___] is only the supervisor\'s job.'],
+      ['[___] harus dicatat setiap hari.', '[___] must be recorded every day.'],
+      ['Tujuan [___] adalah mencegah kecelakaan.', 'The purpose of [___] is to prevent accidents.']
+    ],
+    short: [
+      ['Apa kepanjangan dari [___]?', 'What does [___] stand for?'],
+      ['Berapa batas maksimal [___]?', 'What is the maximum [___]?'],
+      ['Berapa lama [___]?', 'How long does [___] take?'],
+      ['Sebutkan nama dokumen untuk [___].', 'Name the document used for [___].'],
+      ['Siapa yang menyetujui [___]?', 'Who approves [___]?'],
+      ['Seberapa sering [___] harus diperiksa?', 'How often must [___] be checked?']
+    ],
+    essay: [
+      ['Jelaskan langkah-langkah [___].', 'Explain the steps of [___].'],
+      ['Mengapa [___] penting? Berikan contoh.', 'Why is [___] important? Give an example.'],
+      ['Apa yang akan Anda lakukan jika [___]? Jelaskan alasannya.', 'What would you do if [___]? Explain why.'],
+      ['Bandingkan [___] dengan [___].', 'Compare [___] with [___].'],
+      ['Ceritakan pengalaman Anda saat [___] dan apa yang Anda pelajari.', 'Describe a time you [___] and what you learned.'],
+      ['Usulkan cara memperbaiki [___].', 'Suggest a way to improve [___].']
+    ]
+  };
+  const BLANK = '[___]';
+  const list = (type, lang) => (STARTERS[type] || []).map((r) => r[lang === 'en' ? 1 : 0]);
+  const api = { STARTERS, BLANK, list };
+  if (typeof module !== 'undefined') module.exports = api; else root.Starters = api;
 })(this);
 
 // The screen: write questions, then try them and see the checking.
@@ -461,6 +543,21 @@ details[open] summary::before { content: "▾"; }
   const fileName = () => (quiz.title.trim().replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'quiz').slice(0, 60);
   const WORD = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
+  // Uses the copy event, which also works when the app is opened from a file.
+  function copyDoc(withKey) {
+    let ok = false;
+    const onCopy = (e) => {
+      e.clipboardData.setData('text/html', Docx.html(quiz, t, withKey));
+      e.clipboardData.setData('text/plain', Docx.plain(quiz, t, withKey));
+      e.preventDefault();
+      ok = true;
+    };
+    document.addEventListener('copy', onCopy);
+    try { document.execCommand('copy'); } catch { ok = false; }
+    document.removeEventListener('copy', onCopy);
+    document.getElementById('copystate').textContent = t(ok ? 'copied' : 'copyFail');
+  }
+
   async function openFile(input) {
     const file = input.files[0];
     input.value = '';
@@ -518,11 +615,24 @@ details[open] summary::before { content: "▾"; }
       [list[n], list[n + d]] = [list[n + d], list[n]];
       attempt = null; save(); redraw();
     };
+    const suggest = h('details', { class: 'suggest' }, h('summary', {}, t('suggest')),
+      Starters.list(q.type, lang).map((text) => btn(text, () => {
+        if (q.text.trim() && !confirm(t('confirmReplace'))) return;
+        const box = el.querySelector('#' + q.id + '-text');
+        q.text = box.value = text;
+        suggest.open = false;
+        touch();
+        box.focus();
+        const at = text.indexOf(Starters.BLANK);
+        if (at >= 0) box.setSelectionRange(at, at + Starters.BLANK.length);
+      }, 'starter')));
+
     el.append(
       h('div', { class: 'cardhead' },
         h('h2', {}, `${n + 1}. ${t(q.type)}`),
         field(t('pointsLabel'), h('input', { type: 'number', class: 'points', min: '0', max: '1000', step: '1', value: String(q.points), oninput: (e) => { q.points = Math.max(0, Number(e.target.value) || 0); touch(); } }))),
       field(t('question'), area(q.text, (v) => { q.text = v; touch(); }, { id: q.id + '-text' })),
+      suggest,
       ...body,
       h('ul', { class: 'problems' }),
       h('div', { class: 'row' },
@@ -552,11 +662,14 @@ details[open] summary::before { content: "▾"; }
         btn(t('open'), () => picker.click()),
         btn(t('paper'), () => download(fileName() + ' - ' + (lang === 'en' ? 'questions' : 'soal') + '.docx', Docx.build(quiz, t, false), WORD)),
         btn(t('key'), () => download(fileName() + ' - ' + (lang === 'en' ? 'ANSWER KEY' : 'KUNCI') + '.docx', Docx.build(quiz, t, true), WORD)),
+        btn(t('copyPaper'), () => copyDoc(false)),
+        btn(t('copyKey'), () => copyDoc(true)),
         btn(t('newQuiz'), () => {
           if (quiz.questions.length && !confirm(t('confirmNew'))) return;
           quiz = Core.newQuiz(); attempt = null; save(); render();
         }, 'quiet'),
         picker),
+      h('p', { id: 'copystate', class: 'copystate', role: 'status' }),
       h('p', { class: 'hint' }, t('fileWarn') + ' ' + t('draftNote')),
       h('section', { class: 'card' },
         field(t('title'), h('input', { type: 'text', value: quiz.title, oninput: (e) => { quiz.title = e.target.value; changed(); } })),

@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const Core = require('../src/core.js'), Docx = require('../src/docx.js'), I18n = require('../src/i18n.js');
+const Starters = require('../src/starters.js');
 
 const q = (type, extra) => ({ ...Core.newQuestion(type), text: 'Q', ...extra });
 const sample = () => ({ ...Core.newQuiz(), title: 'T <&>', questions: [
@@ -63,12 +64,30 @@ test('question paper has no answers; answer key has them', () => {
   }
   assert.ok(text(false).includes('T &lt;&amp;&gt;'));
 });
+test('Google Docs copy: same rule, no answers on the question paper', () => {
+  const t = I18n.make('en');
+  for (const make of [Docx.html, Docx.plain]) {
+    for (const secret of ['SECRETKEY', 'GUIDETEXT', '✔']) {
+      assert.ok(!make(sample(), t, false).includes(secret), secret + ' leaked');
+      assert.ok(make(sample(), t, true).includes(secret), secret + ' missing');
+    }
+  }
+  assert.ok(Docx.html(sample(), t, false).includes('T &lt;&amp;&gt;'));
+});
+test('every type has starters in both languages, and a blank must be filled', () => {
+  for (const type of Core.TYPES) {
+    assert.ok(Starters.list(type, 'id').length >= 6, type);
+    for (const row of Starters.STARTERS[type]) assert.ok(row.every((s) => s.includes(Starters.BLANK)), row[1]);
+  }
+  assert.ok(Core.problems(q('essay', { text: Starters.list('essay', 'en')[0] })).includes('blank'));
+  assert.deepEqual(Core.problems(q('short', { text: 'The capital is ___', accepted: ['x'] })), []);
+});
 test('every text has both languages', () => {
   for (const [key, row] of Object.entries(I18n.T)) assert.ok(row.length === 2 && row[0] && row[1], key);
 });
 test('the built app is current and cannot use the network', () => {
   const app = readFileSync(new URL('../Quiz-Maker.html', import.meta.url), 'utf8');
-  for (const f of ['core.js', 'docx.js', 'i18n.js', 'app.js', 'styles.css']) {
+  for (const f of ['core.js', 'docx.js', 'i18n.js', 'starters.js', 'app.js', 'styles.css']) {
     const src = readFileSync(new URL('../src/' + f, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     assert.ok(app.includes(src), f + ' changed: run node build.mjs');
     assert.ok(!/\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon|innerHTML|@import/.test(src), f);

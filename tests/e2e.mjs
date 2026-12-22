@@ -37,6 +37,26 @@ for (const b of ['Question paper (Word)', 'Answer key (Word)']) {
   assert.equal(readFileSync((await grab(b)).path).subarray(0, 2).toString(), 'PK');
 }
 
+// What would land on the clipboard when each copy button is pressed.
+await page.evaluate(() => window.addEventListener('copy', (e) => { window.copied = e.clipboardData.getData('text/html'); }));
+for (const [name, hasKey] of [['Copy question paper (Google Docs)', false], ['Copy answer key (Google Docs)', true]]) {
+  await page.getByRole('button', { name }).click();
+  const html = await page.evaluate(() => window.copied);
+  assert.ok(html.includes('Which helmet?') && html.includes('Safety &lt;b&gt;'));
+  assert.equal(html.includes('✔'), hasKey, name);
+  assert.match(await page.locator('#copystate').textContent(), /^Copied/);
+}
+
+await page.getByRole('button', { name: '+ Essay' }).click();
+const three = page.getByRole('region', { name: 'Question 3' });
+await three.getByText('Suggest', { exact: true }).click();
+await three.getByRole('button', { name: 'Explain the steps of [___].' }).click();
+assert.match(await three.textContent(), /Fill in the \[___\]/);
+await page.keyboard.type('lockout');
+assert.equal(await three.getByLabel('Question', { exact: true }).inputValue(), 'Explain the steps of lockout.');
+assert.doesNotMatch(await three.textContent(), /Fill in the/);
+await three.getByRole('button', { name: 'Delete question' }).click();
+
 await page.getByRole('button', { name: 'Try & check' }).click();
 await page.locator('label.pick', { hasText: 'opt2' }).click();
 await page.getByLabel('Your answer').fill('Two.');

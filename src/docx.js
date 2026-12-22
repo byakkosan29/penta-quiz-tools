@@ -1,4 +1,5 @@
-// Writes Word (.docx) files with no libraries: question paper and answer key.
+// Question paper and answer key: Word (.docx) files, and HTML to paste into Google Docs.
+// No libraries. Both come from content(), so they always show the same lines.
 (function (root) {
   'use strict';
   const enc = new TextEncoder();
@@ -62,32 +63,49 @@
   const letter = (i) => String.fromCharCode(65 + (i % 26));
 
   // withKey false = paper for takers: no correct answers anywhere in the file.
-  function build(quiz, t, withKey) {
-    const body = [para(quiz.title || t('untitled'), { bold: true, size: 32, after: 120 })];
-    if (withKey) body.push(para(t('keyHeading'), { bold: true }));
+  function content(quiz, t, withKey) {
+    const body = [];
+    const add = (text, opt = {}) => body.push({ text: String(text), opt });
+    add(quiz.title || t('untitled'), { bold: true, size: 32, after: 120 });
+    if (withKey) add(t('keyHeading'), { bold: true });
     else {
-      body.push(para(`${t('name')}: ______________________    ${t('staffId')}: ______________`, { before: 120 }));
-      body.push(para(`${t('date')}: ______________`, { after: 120 }));
+      add(`${t('name')}: ______________________    ${t('staffId')}: ______________`, { before: 120 });
+      add(`${t('date')}: ______________`, { after: 120 });
     }
-    if (quiz.instructions.trim()) body.push(para(quiz.instructions, { after: 120 }));
+    if (quiz.instructions.trim()) add(quiz.instructions, { after: 120 });
     quiz.questions.forEach((q, n) => {
-      body.push(para(`${n + 1}. ${q.text}  (${q.points} ${t('points')})`, { bold: true, before: 160, keep: true }));
+      add(`${n + 1}. ${q.text}  (${q.points} ${t('points')})`, { bold: true, before: 160, keep: true });
       if (q.choices) {
-        if (q.type === 'multi' && !withKey) body.push(para(t('chooseAll'), { indent: 360 }));
+        if (q.type === 'multi' && !withKey) add(t('chooseAll'), { indent: 360 });
         q.choices.forEach((c, i) => {
           const mark = withKey && q.correct.includes(i);
-          body.push(para(`${letter(i)}. ${c}${mark ? '  ✔' : ''}`, { indent: 360, bold: mark }));
+          add(`${letter(i)}. ${c}${mark ? '  ✔' : ''}`, { indent: 360, bold: mark });
         });
       } else if (q.type === 'truefalse') {
-        body.push(para(withKey ? (q.correct === null ? '-' : t(q.correct ? 'true' : 'false')) : `${t('true')}  /  ${t('false')}`, { indent: 360, bold: withKey }));
+        add(withKey ? (q.correct === null ? '-' : t(q.correct ? 'true' : 'false')) : `${t('true')}  /  ${t('false')}`, { indent: 360, bold: withKey });
       } else if (q.type === 'short') {
-        body.push(para(withKey ? q.accepted.filter((a) => a.trim()).join('  |  ') : '______________________________', { indent: 360, bold: withKey }));
+        add(withKey ? q.accepted.filter((a) => a.trim()).join('  |  ') : '______________________________', { indent: 360, bold: withKey });
       } else if (withKey) {
-        body.push(para(q.guide || t('markByHand'), { indent: 360 }));
+        add(q.guide || t('markByHand'), { indent: 360 });
       } else {
-        for (let i = 0; i < 6; i++) body.push(para('_______________________________________________________________________', { indent: 360, before: 120 }));
+        for (let i = 0; i < 6; i++) add('_______________________________________________________________________', { indent: 360, before: 120 });
       }
     });
+    return body;
+  }
+
+  // For the clipboard. Sizes are half points, indents are twentieths of a point.
+  function html(quiz, t, withKey) {
+    return '<meta charset="utf-8">' + content(quiz, t, withKey).map(({ text, opt }) =>
+      `<p style="font-family:Arial;font-size:${(opt.size || 22) / 2}pt;font-weight:${opt.bold ? 'bold' : 'normal'};` +
+      `margin:${(opt.before || 0) / 20}pt 0 ${(opt.after ?? 60) / 20}pt ${(opt.indent || 0) / 20}pt">` +
+      `${xml(text).replace(/\n/g, '<br>')}</p>`).join('');
+  }
+
+  const plain = (quiz, t, withKey) => content(quiz, t, withKey).map((l) => l.text).join('\n');
+
+  function build(quiz, t, withKey) {
+    const body = content(quiz, t, withKey).map((l) => para(l.text, l.opt));
     const ns = 'http://schemas.openxmlformats.org';
     return zip([
       ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="${ns}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`],
@@ -96,6 +114,6 @@
     ]);
   }
 
-  const api = { build, zip, xml };
+  const api = { build, html, plain, zip, xml };
   if (typeof module !== 'undefined') module.exports = api; else root.Docx = api;
 })(this);

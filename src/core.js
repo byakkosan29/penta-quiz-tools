@@ -63,6 +63,7 @@
   function problems(q) {
     const out = [];
     if (!q.text.trim()) out.push('noText');
+    if (q.text.includes('[___]')) out.push('blank');
     if (q.choices) {
       const filled = q.choices.filter((c) => c.trim());
       if (filled.length < 2) out.push('fewChoices');

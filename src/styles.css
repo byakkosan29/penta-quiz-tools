@@ -49,3 +49,6 @@ details[open] summary::before { content: "▾"; }
 .stamp.pass { color: var(--green); }
 .stamp.fail { color: var(--red); }
 .stamp.pending { color: var(--pen); }
+.suggest button.starter { display: block; width: 100%; text-align: left; margin: 6px 0; }
+.copystate { font-weight: 600; color: var(--pen); margin: 8px 0 0; }
+.copystate:empty { display: none; }
