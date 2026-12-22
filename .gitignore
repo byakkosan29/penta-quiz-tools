@@ -1,0 +1,8 @@
+*.quiz.json
+*.docx
+*.xlsx
+*.csv
+*.pdf
+node_modules/
+__pycache__/
+.pytest_cache/

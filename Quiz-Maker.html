@@ -1,0 +1,672 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-oXHqm9x6mBueMSvofSMfSykliStisH2T0OJuwSpthNQ='; style-src 'sha256-AULwC16A8dWynfD/rcsZvAyOcJ491Y4XTXeAMwtDmwg='; img-src data:; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="data:,">
+<title>Penta Quiz Tools</title>
+<style>/* Exam paper: white sheets on a grey-green desk, blue pen ink, red marking pen. */
+:root { --desk:#e6eae6; --sheet:#fff; --ink:#17212b; --soft:#526070; --pen:#1d3f99; --red:#b3261e; --green:#166534; --line:#76828f; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--desk); color: var(--ink); font: 16px/1.5 system-ui, "Segoe UI", Roboto, sans-serif; }
+#app { max-width: 760px; margin: 0 auto; padding: 0 12px 64px; }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-top: 12px; }
+h1 { font: 700 1.5rem/1.2 Georgia, "Times New Roman", serif; margin: 0; }
+h2 { font-size: 1.05rem; margin: 0 0 8px; }
+nav { display: flex; width: 100%; border-bottom: 2px solid var(--pen); }
+button { font: inherit; min-height: 44px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--sheet); color: var(--ink); cursor: pointer; }
+button:disabled { opacity: .45; cursor: default; }
+button.primary { background: var(--pen); border-color: var(--pen); color: #fff; font-weight: 600; }
+button.quiet { background: transparent; }
+button.danger { color: var(--red); }
+button.icon { min-width: 44px; }
+button.tab { flex: 1; border: 0; border-radius: 8px 8px 0 0; background: transparent; font-weight: 600; }
+button.tab[aria-pressed="true"] { background: var(--pen); color: #fff; }
+:focus-visible { outline: 3px solid #d97706; outline-offset: 2px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.card { background: var(--sheet); border: 1px solid #c9d0ca; border-left: 4px solid var(--pen); border-radius: 4px; padding: 16px; margin-top: 14px; }
+.card.unfinished, .card.wrong { border-left-color: var(--red); }
+.card.right { border-left-color: var(--green); }
+.cardhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.field { display: block; margin: 10px 0; }
+.field > span { display: block; font-size: .9rem; color: var(--soft); margin-bottom: 2px; }
+input[type=text], input[type=number], textarea { font: inherit; width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
+textarea { resize: vertical; }
+input.points { width: 6rem; }
+input[type=radio], input[type=checkbox] { width: 32px; height: 32px; accent-color: var(--red); flex: none; vertical-align: middle; }
+.choice { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.bubble, .pick, .tick, .tf label { display: flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.pick span { overflow-wrap: anywhere; }
+.tf { border: 0; padding: 0; margin: 0; display: flex; gap: 24px; }
+.hint { color: var(--soft); font-size: .9rem; margin: 8px 0; }
+.problems { color: var(--red); margin: 8px 0 0; padding-left: 20px; font-size: .9rem; }
+.problems:empty { display: none; }
+summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: 6px; font-weight: 600; }
+summary::before { content: "▸"; }
+details[open] summary::before { content: "▾"; }
+.empty { text-align: center; color: var(--soft); padding: 24px 8px; }
+.adder { margin-top: 20px; }
+.totals { position: sticky; bottom: 0; background: var(--ink); color: #fff; margin: 16px 0 0; padding: 10px 14px; border-radius: 6px; font-size: .9rem; }
+.pre, .qtext { white-space: pre-wrap; overflow-wrap: anywhere; }
+.verdict { font-weight: 700; }
+.wrong .verdict { color: var(--red); }
+.right .verdict { color: var(--green); }
+.result { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; background: var(--sheet); padding: 16px; margin: 14px 0; border-radius: 4px; }
+.stamp { border: 3px double currentColor; border-radius: 6px; padding: 6px 14px; transform: rotate(-3deg); }
+.stamp.pass { color: var(--green); }
+.stamp.fail { color: var(--red); }
+.stamp.pending { color: var(--pen); }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>// Quiz rules: data shape, checking, scoring, shuffle. No screen code here,
+// so the future Wi-Fi server can reuse it to check answers.
+(function (root) {
+  'use strict';
+  const TYPES = ['single', 'multi', 'truefalse', 'short', 'essay'];
+
+  const uid = () => 'q' + Math.random().toString(36).slice(2, 9);
+
+  function newQuestion(type) {
+    const q = { id: uid(), type, text: '', points: 1 };
+    if (type === 'single' || type === 'multi') { q.choices = ['', '', '', '']; q.correct = []; }
+    if (type === 'truefalse') q.correct = null;
+    if (type === 'short') q.accepted = [''];
+    if (type === 'essay') { q.guide = ''; q.points = 5; }
+    return q;
+  }
+
+  function newQuiz() {
+    return {
+      format: 'penta-quiz', version: 1, title: '', instructions: '',
+      settings: { timeLimit: 0, passingScore: 70, shuffle: true, oneAttempt: true },
+      questions: []
+    };
+  }
+
+  const str = (v) => (typeof v === 'string' ? v : '');
+  const num = (v, def, min, max) =>
+    (typeof v === 'number' && isFinite(v) ? Math.min(max, Math.max(min, v)) : def);
+
+  // Turns an opened file into a safe quiz object. Throws if it is not a quiz.
+  function load(data) {
+    if (!data || data.format !== 'penta-quiz' || !Array.isArray(data.questions)) throw new Error('notQuiz');
+    const s = data.settings || {};
+    const quiz = newQuiz();
+    quiz.title = str(data.title);
+    quiz.instructions = str(data.instructions);
+    quiz.settings = {
+      timeLimit: num(s.timeLimit, 0, 0, 600),
+      passingScore: num(s.passingScore, 70, 0, 100),
+      shuffle: s.shuffle !== false,
+      oneAttempt: s.oneAttempt !== false
+    };
+    quiz.questions = data.questions.filter((q) => q && TYPES.includes(q.type)).map((q) => {
+      const out = newQuestion(q.type);
+      if (str(q.id)) out.id = q.id;
+      out.text = str(q.text);
+      out.points = num(q.points, out.points, 0, 1000);
+      if (out.choices) {
+        out.choices = (Array.isArray(q.choices) ? q.choices : []).map(str);
+        out.correct = (Array.isArray(q.correct) ? q.correct : [])
+          .filter((i) => Number.isInteger(i) && i >= 0 && i < out.choices.length);
+        if (q.type === 'single') out.correct = out.correct.slice(0, 1);
+      }
+      if (q.type === 'truefalse') out.correct = typeof q.correct === 'boolean' ? q.correct : null;
+      if (q.type === 'short') out.accepted = (Array.isArray(q.accepted) ? q.accepted : []).map(str);
+      if (q.type === 'essay') out.guide = str(q.guide);
+      return out;
+    });
+    return quiz;
+  }
+
+  // What is still missing, as message codes the screen translates.
+  function problems(q) {
+    const out = [];
+    if (!q.text.trim()) out.push('noText');
+    if (q.choices) {
+      const filled = q.choices.filter((c) => c.trim());
+      if (filled.length < 2) out.push('fewChoices');
+      if (filled.length !== q.choices.length) out.push('emptyChoice');
+      if (new Set(filled.map(normalize)).size !== filled.length) out.push('sameChoice');
+      if (!q.correct.length) out.push('noCorrect');
+    }
+    if (q.type === 'truefalse' && q.correct === null) out.push('noCorrect');
+    if (q.type === 'short' && !q.accepted.some((a) => a.trim())) out.push('noAccepted');
+    if (!(q.points > 0)) out.push('noPoints');
+    return out;
+  }
+
+  // Short answers ignore capitals, extra spaces, a final dot, and "1,5" = "1.5".
+  function normalize(s) {
+    return String(s).normalize('NFKC').toLowerCase()
+      .replace(/(\d),(\d{1,2})(?!\d)/g, '$1.$2')
+      .replace(/\s+/g, ' ').trim().replace(/[.!?;]+$/, '').trim();
+  }
+
+  // Returns points earned, or null when a person must mark it (essay).
+  function checkOne(q, answer) {
+    if (q.type === 'essay') return null;
+    let ok = false;
+    if (q.type === 'single' || q.type === 'multi') {
+      const a = Array.isArray(answer) ? answer : [];
+      ok = q.correct.length > 0 && a.length === q.correct.length && q.correct.every((i) => a.includes(i));
+    } else if (q.type === 'truefalse') {
+      ok = typeof answer === 'boolean' && answer === q.correct;
+    } else if (q.type === 'short') {
+      const a = normalize(answer || '');
+      ok = a !== '' && q.accepted.some((x) => normalize(x) === a);
+    }
+    return ok ? q.points : 0;
+  }
+
+  // answers: { questionId: answer }. marks: { essayId: points given by hand }.
+  function grade(quiz, answers, marks) {
+    let earned = 0, total = 0, waiting = 0;
+    const items = quiz.questions.map((q) => {
+      let got = checkOne(q, answers[q.id]);
+      if (got === null && marks && typeof marks[q.id] === 'number') got = Math.min(q.points, Math.max(0, marks[q.id]));
+      total += q.points;
+      if (got === null) waiting += q.points; else earned += got;
+      return { id: q.id, points: q.points, got };
+    });
+    const pct = (n) => (total ? Math.round((n / total) * 1000) / 10 : 0);
+    const need = quiz.settings.passingScore;
+    let passed = null;
+    if (total && pct(earned) >= need) passed = true;
+    else if (total && pct(earned + waiting) < need) passed = false;
+    return { earned, total, waiting, percent: pct(earned), passed, items };
+  }
+
+  // Same seed = same order. Used so each taker gets a different order.
+  function shuffle(list, seed) {
+    let s = seed >>> 0 || 1;
+    const rand = () => ((s = (Math.imul(s, 48271) >>> 0) % 2147483647 || 1) / 2147483647);
+    const a = list.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  const api = { TYPES, newQuestion, newQuiz, load, problems, normalize, checkOne, grade, shuffle };
+  if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
+})(this);
+
+// Writes Word (.docx) files with no libraries: question paper and answer key.
+(function (root) {
+  'use strict';
+  const enc = new TextEncoder();
+
+  const CRC = Array.from({ length: 256 }, (_, n) => {
+    for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+    return n >>> 0;
+  });
+  const crc32 = (b) => {
+    let c = 0xffffffff;
+    for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+
+  // A zip without compression is enough for Word.
+  function zip(files) {
+    const parts = [], central = [];
+    let offset = 0;
+    const header = (sig, fields, name) => {
+      const size = 4 + fields.reduce((n, f) => n + f[1], 0);
+      const buf = new Uint8Array(size + name.length), v = new DataView(buf.buffer);
+      v.setUint32(0, sig, true);
+      let p = 4;
+      for (const [val, len] of fields) {
+        if (len === 2) v.setUint16(p, val, true); else v.setUint32(p, val, true);
+        p += len;
+      }
+      buf.set(name, p);
+      return buf;
+    };
+    for (const [path, text] of files) {
+      const name = enc.encode(path), data = enc.encode(text), crc = crc32(data), n = data.length;
+      const common = [[20, 2], [0x800, 2], [0, 2], [0, 2], [33, 2], [crc, 4], [n, 4], [n, 4], [name.length, 2], [0, 2]];
+      const local = header(0x04034b50, common, name);
+      central.push(header(0x02014b50, [[20, 2], ...common, [0, 2], [0, 2], [0, 2], [0, 4], [offset, 4]], name));
+      parts.push(local, data);
+      offset += local.length + n;
+    }
+    const cdSize = central.reduce((s, c) => s + c.length, 0);
+    const end = header(0x06054b50, [[0, 2], [0, 2], [files.length, 2], [files.length, 2], [cdSize, 4], [offset, 4], [0, 2]], new Uint8Array(0));
+    const all = [...parts, ...central, end];
+    const out = new Uint8Array(all.reduce((s, a) => s + a.length, 0));
+    let p = 0;
+    for (const a of all) { out.set(a, p); p += a.length; }
+    return out;
+  }
+
+  const xml = (s) => String(s)
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+  function para(text, opt = {}) {
+    const rpr = (opt.bold ? '<w:b/>' : '') + `<w:sz w:val="${opt.size || 22}"/>`;
+    const ppr = `<w:spacing w:before="${opt.before || 0}" w:after="${opt.after ?? 60}"/>` +
+      (opt.indent ? `<w:ind w:left="${opt.indent}"/>` : '') + (opt.keep ? '<w:keepNext/>' : '');
+    const runs = String(text).split('\n').map((line, i) =>
+      (i ? '<w:br/>' : '') + `<w:t xml:space="preserve">${xml(line)}</w:t>`).join('');
+    return `<w:p><w:pPr>${ppr}</w:pPr><w:r><w:rPr>${rpr}</w:rPr>${runs}</w:r></w:p>`;
+  }
+
+  const letter = (i) => String.fromCharCode(65 + (i % 26));
+
+  // withKey false = paper for takers: no correct answers anywhere in the file.
+  function build(quiz, t, withKey) {
+    const body = [para(quiz.title || t('untitled'), { bold: true, size: 32, after: 120 })];
+    if (withKey) body.push(para(t('keyHeading'), { bold: true }));
+    else {
+      body.push(para(`${t('name')}: ______________________    ${t('staffId')}: ______________`, { before: 120 }));
+      body.push(para(`${t('date')}: ______________`, { after: 120 }));
+    }
+    if (quiz.instructions.trim()) body.push(para(quiz.instructions, { after: 120 }));
+    quiz.questions.forEach((q, n) => {
+      body.push(para(`${n + 1}. ${q.text}  (${q.points} ${t('points')})`, { bold: true, before: 160, keep: true }));
+      if (q.choices) {
+        if (q.type === 'multi' && !withKey) body.push(para(t('chooseAll'), { indent: 360 }));
+        q.choices.forEach((c, i) => {
+          const mark = withKey && q.correct.includes(i);
+          body.push(para(`${letter(i)}. ${c}${mark ? '  ✔' : ''}`, { indent: 360, bold: mark }));
+        });
+      } else if (q.type === 'truefalse') {
+        body.push(para(withKey ? (q.correct === null ? '-' : t(q.correct ? 'true' : 'false')) : `${t('true')}  /  ${t('false')}`, { indent: 360, bold: withKey }));
+      } else if (q.type === 'short') {
+        body.push(para(withKey ? q.accepted.filter((a) => a.trim()).join('  |  ') : '______________________________', { indent: 360, bold: withKey }));
+      } else if (withKey) {
+        body.push(para(q.guide || t('markByHand'), { indent: 360 }));
+      } else {
+        for (let i = 0; i < 6; i++) body.push(para('_______________________________________________________________________', { indent: 360, before: 120 }));
+      }
+    });
+    const ns = 'http://schemas.openxmlformats.org';
+    return zip([
+      ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="${ns}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`],
+      ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="${ns}/package/2006/relationships"><Relationship Id="rId1" Type="${ns}/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`],
+      ['word/document.xml', `<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="${ns}/wordprocessingml/2006/main"><w:body>${body.join('')}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>`]
+    ]);
+  }
+
+  const api = { build, zip, xml };
+  if (typeof module !== 'undefined') module.exports = api; else root.Docx = api;
+})(this);
+
+// Every screen text in Indonesian and English: [id, en].
+(function (root) {
+  'use strict';
+  const T = {
+    app: ['Pembuat Kuis', 'Quiz Maker'],
+    tabEdit: ['Buat soal', 'Write questions'],
+    tabTry: ['Coba & periksa', 'Try & check'],
+    newQuiz: ['Kuis baru', 'New quiz'],
+    open: ['Buka file', 'Open file'],
+    save: ['Simpan file kuis', 'Save quiz file'],
+    paper: ['Lembar soal (Word)', 'Question paper (Word)'],
+    key: ['Kunci jawaban (Word)', 'Answer key (Word)'],
+    fileWarn: ['File kuis berisi kunci jawaban. Jangan kirim ke peserta.', 'The quiz file contains the answer key. Do not send it to takers.'],
+    title: ['Judul kuis', 'Quiz title'],
+    instructions: ['Petunjuk untuk peserta', 'Instructions for takers'],
+    rules: ['Aturan tes', 'Test rules'],
+    timeLimit: ['Batas waktu (menit, 0 = tanpa batas)', 'Time limit (minutes, 0 = none)'],
+    passing: ['Nilai lulus (%)', 'Passing score (%)'],
+    shuffle: ['Acak urutan soal dan pilihan', 'Shuffle questions and choices'],
+    oneAttempt: ['Hanya satu kali mengerjakan', 'One attempt only'],
+    rulesNote: ['Batas waktu dan satu kali mengerjakan baru berlaku di server tes (belum dibuat).', 'Time limit and one attempt start working with the test server (not built yet).'],
+    empty: ['Belum ada soal. Pilih jenis soal di bawah untuk mulai.', 'No questions yet. Pick a question type below to start.'],
+    add: ['Tambah soal', 'Add a question'],
+    single: ['Pilihan ganda', 'Multiple choice'],
+    multi: ['Pilihan ganda (banyak jawaban)', 'Multiple choice (many answers)'],
+    truefalse: ['Benar / Salah', 'True / False'],
+    short: ['Isian singkat', 'Short answer'],
+    essay: ['Esai', 'Essay'],
+    question: ['Soal', 'Question'],
+    points: ['poin', 'points'],
+    pointsLabel: ['Poin', 'Points'],
+    choice: ['Pilihan', 'Choice'],
+    correct: ['Jawaban benar', 'Correct answer'],
+    markHint: ['Tandai jawaban yang benar.', 'Mark the correct answer.'],
+    addChoice: ['Tambah pilihan', 'Add choice'],
+    remove: ['Hapus', 'Remove'],
+    accepted: ['Jawaban yang diterima (satu per baris)', 'Accepted answers (one per line)'],
+    guide: ['Pedoman penilaian (hanya untuk Anda)', 'Marking guide (only for you)'],
+    up: ['Naik', 'Move up'],
+    down: ['Turun', 'Move down'],
+    copy: ['Gandakan', 'Duplicate'],
+    delete: ['Hapus soal', 'Delete question'],
+    true: ['Benar', 'True'],
+    false: ['Salah', 'False'],
+    noText: ['Teks soal masih kosong.', 'The question text is empty.'],
+    fewChoices: ['Isi minimal 2 pilihan.', 'Fill at least 2 choices.'],
+    emptyChoice: ['Ada pilihan kosong. Isi atau hapus.', 'A choice is empty. Fill or remove it.'],
+    sameChoice: ['Ada pilihan yang sama.', 'Two choices are the same.'],
+    noCorrect: ['Jawaban benar belum ditandai.', 'No correct answer is marked.'],
+    noAccepted: ['Tulis minimal satu jawaban yang diterima.', 'Write at least one accepted answer.'],
+    noPoints: ['Poin harus lebih dari 0.', 'Points must be more than 0.'],
+    total: ['{n} soal, {p} poin', '{n} questions, {p} points'],
+    unfinished: ['{n} soal belum lengkap', '{n} questions not finished'],
+    untitled: ['Kuis tanpa judul', 'Untitled quiz'],
+    tryEmpty: ['Buat soal dulu, lalu coba di sini.', 'Write a question first, then try it here.'],
+    tryUnfinished: ['Lengkapi semua soal sebelum mencoba.', 'Finish every question before trying.'],
+    submit: ['Kirim jawaban', 'Submit answers'],
+    again: ['Coba lagi', 'Try again'],
+    yourAnswer: ['Jawaban Anda', 'Your answer'],
+    chooseAll: ['(Pilih semua yang benar)', '(Choose all that are correct)'],
+    score: ['Nilai: {e} dari {t} poin ({p}%)', 'Score: {e} of {t} points ({p}%)'],
+    pass: ['LULUS', 'PASS'],
+    fail: ['TIDAK LULUS', 'FAIL'],
+    pending: ['MENUNGGU NILAI ESAI', 'WAITING FOR ESSAY MARKS'],
+    right: ['Benar', 'Right'],
+    wrong: ['Salah', 'Wrong'],
+    correctIs: ['Jawaban benar: {a}', 'Correct answer: {a}'],
+    essayMark: ['Nilai untuk esai ini (0 sampai {m})', 'Points for this essay (0 to {m})'],
+    markByHand: ['Dinilai manual.', 'Marked by hand.'],
+    keyHeading: ['KUNCI JAWABAN - RAHASIA', 'ANSWER KEY - CONFIDENTIAL'],
+    name: ['Nama', 'Name'],
+    staffId: ['ID karyawan / Departemen', 'Employee ID / Department'],
+    date: ['Tanggal', 'Date'],
+    confirmNew: ['Hapus kuis di layar ini dan mulai yang baru? Simpan dulu jika masih perlu.', 'Clear this quiz and start a new one? Save it first if you still need it.'],
+    confirmOpen: ['Ganti kuis di layar ini dengan isi file?', 'Replace the quiz on screen with the file?'],
+    confirmDelete: ['Hapus soal ini?', 'Delete this question?'],
+    notQuiz: ['File ini bukan file kuis.', 'This file is not a quiz file.'],
+    draftFail: ['Draf tidak bisa disimpan di browser ini. Pakai "Simpan file kuis".', 'This browser cannot keep a draft. Use "Save quiz file".'],
+    draftNote: ['Draf tersimpan di browser perangkat ini. Tidak ada data yang dikirim ke internet.', 'A draft is kept in this browser on this device. Nothing is sent to the internet.']
+  };
+  const make = (lang) => (key, vars) => {
+    const row = T[key];
+    let s = row ? row[lang === 'en' ? 1 : 0] : key;
+    for (const k in vars || {}) s = s.replace('{' + k + '}', () => vars[k]);
+    return s;
+  };
+  const api = { T, make };
+  if (typeof module !== 'undefined') module.exports = api; else root.I18n = api;
+})(this);
+
+// The screen: write questions, then try them and see the checking.
+(function () {
+  'use strict';
+  const DRAFT = 'penta-quiz-draft', LANG = 'penta-quiz-lang';
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } }
+  };
+  let lang = store.get(LANG) === 'en' ? 'en' : 'id';
+  let t = I18n.make(lang);
+  let quiz = Core.newQuiz();
+  try { quiz = Core.load(JSON.parse(store.get(DRAFT))); } catch { /* no draft */ }
+  let tab = 'edit', attempt = null, draftOk = true;
+
+  // Text always goes in as text, never as HTML.
+  function h(tag, props, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (k in el && typeof v !== 'string') el[k] = v;
+      else el.setAttribute(k, v);
+    }
+    el.append(...kids.flat().filter((c) => c !== null && c !== false && c !== undefined));
+    return el;
+  }
+  const btn = (label, onclick, cls) => h('button', { type: 'button', class: cls || '', onclick }, label);
+  const letter = (i) => String.fromCharCode(65 + (i % 26));
+  const area = (value, oninput, props) => {
+    const el = h('textarea', { rows: 2, ...props, oninput: (e) => oninput(e.target.value) });
+    el.value = value;
+    return el;
+  };
+  const field = (label, control) => h('label', { class: 'field' }, h('span', {}, label), control);
+
+  function save() {
+    draftOk = store.set(DRAFT, JSON.stringify(quiz));
+  }
+  // Typing: save and update the messages only, so the cursor does not jump.
+  function changed(q, card) {
+    attempt = null;
+    save();
+    if (q) showProblems(q, card);
+    showTotals();
+  }
+  function redraw(focusId) {
+    render();
+    if (focusId) document.getElementById(focusId)?.focus();
+  }
+
+  function showProblems(q, card) {
+    const list = card.querySelector('.problems');
+    const found = Core.problems(q);
+    list.replaceChildren(...found.map((p) => h('li', {}, t(p))));
+    card.classList.toggle('unfinished', found.length > 0);
+  }
+  function showTotals() {
+    const el = document.getElementById('totals');
+    const points = quiz.questions.reduce((s, q) => s + q.points, 0);
+    const bad = quiz.questions.filter((q) => Core.problems(q).length).length;
+    el.textContent = t('total', { n: quiz.questions.length, p: points }) +
+      (bad ? ' · ' + t('unfinished', { n: bad }) : '') + (draftOk ? '' : ' · ' + t('draftFail'));
+  }
+
+  function download(name, data, type) {
+    const a = h('a', { href: URL.createObjectURL(new Blob([data], { type })), download: name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+  const fileName = () => (quiz.title.trim().replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'quiz').slice(0, 60);
+  const WORD = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+  async function openFile(input) {
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    let next;
+    try { next = Core.load(JSON.parse(await file.text())); } catch { alert(t('notQuiz')); return; }
+    if (quiz.questions.length && !confirm(t('confirmOpen'))) return;
+    quiz = next; attempt = null; save(); render();
+  }
+
+  function card(q, n) {
+    const el = h('section', { class: 'card', 'aria-label': `${t('question')} ${n + 1}` });
+    const touch = () => changed(q, el);
+    const body = [];
+
+    if (q.choices) {
+      body.push(h('p', { class: 'hint' }, t('markHint')));
+      q.choices.forEach((c, i) => {
+        const mark = h('input', {
+          type: q.type === 'single' ? 'radio' : 'checkbox', name: 'key-' + q.id,
+          checked: q.correct.includes(i), 'aria-label': `${t('correct')} ${letter(i)}`,
+          onchange: (e) => {
+            if (q.type === 'single') q.correct = [i];
+            else q.correct = e.target.checked ? [...q.correct, i].sort((a, b) => a - b) : q.correct.filter((x) => x !== i);
+            touch();
+          }
+        });
+        const text = h('input', {
+          type: 'text', id: `${q.id}-c${i}`, value: c, 'aria-label': `${t('choice')} ${letter(i)}`,
+          placeholder: `${t('choice')} ${letter(i)}`,
+          oninput: (e) => { q.choices[i] = e.target.value; touch(); }
+        });
+        const remove = btn('✕', () => {
+          q.choices.splice(i, 1);
+          q.correct = q.correct.filter((x) => x !== i).map((x) => (x > i ? x - 1 : x));
+          attempt = null; save(); redraw();
+        }, 'icon');
+        remove.setAttribute('aria-label', `${t('remove')} ${t('choice')} ${letter(i)}`);
+        body.push(h('div', { class: 'choice' }, h('label', { class: 'bubble' }, mark, h('b', {}, letter(i))), text, remove));
+      });
+      if (q.choices.length < 8) body.push(btn('+ ' + t('addChoice'), () => {
+        q.choices.push(''); attempt = null; save(); redraw(`${q.id}-c${q.choices.length - 1}`);
+      }, 'quiet'));
+    } else if (q.type === 'truefalse') {
+      body.push(h('fieldset', { class: 'tf' }, h('legend', {}, t('correct')), [true, false].map((v) =>
+        h('label', {}, h('input', { type: 'radio', name: 'key-' + q.id, checked: q.correct === v, onchange: () => { q.correct = v; touch(); } }), ' ' + t(String(v))))));
+    } else if (q.type === 'short') {
+      body.push(field(t('accepted'), area(q.accepted.join('\n'), (v) => { q.accepted = v.split('\n'); touch(); })));
+    } else {
+      body.push(field(t('guide'), area(q.guide, (v) => { q.guide = v; touch(); }, { rows: 3 })));
+    }
+
+    const move = (d) => {
+      const list = quiz.questions;
+      [list[n], list[n + d]] = [list[n + d], list[n]];
+      attempt = null; save(); redraw();
+    };
+    el.append(
+      h('div', { class: 'cardhead' },
+        h('h2', {}, `${n + 1}. ${t(q.type)}`),
+        field(t('pointsLabel'), h('input', { type: 'number', class: 'points', min: '0', max: '1000', step: '1', value: String(q.points), oninput: (e) => { q.points = Math.max(0, Number(e.target.value) || 0); touch(); } }))),
+      field(t('question'), area(q.text, (v) => { q.text = v; touch(); }, { id: q.id + '-text' })),
+      ...body,
+      h('ul', { class: 'problems' }),
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'quiet', disabled: n === 0, onclick: () => move(-1) }, '↑ ' + t('up')),
+        h('button', { type: 'button', class: 'quiet', disabled: n === quiz.questions.length - 1, onclick: () => move(1) }, '↓ ' + t('down')),
+        btn(t('copy'), () => {
+          const c = JSON.parse(JSON.stringify(q));
+          c.id = Core.newQuestion(q.type).id;
+          quiz.questions.splice(n + 1, 0, c); attempt = null; save(); redraw(c.id + '-text');
+        }, 'quiet'),
+        btn(t('delete'), () => {
+          if (q.text.trim() && !confirm(t('confirmDelete'))) return;
+          quiz.questions.splice(n, 1); attempt = null; save(); redraw();
+        }, 'quiet danger')));
+    showProblems(q, el);
+    return el;
+  }
+
+  function editView() {
+    const s = quiz.settings;
+    const number = (key, max) => h('input', { type: 'number', min: '0', max: String(max), value: String(s[key]), oninput: (e) => { s[key] = Math.min(max, Math.max(0, Number(e.target.value) || 0)); changed(); } });
+    const tick = (key) => h('label', { class: 'tick' }, h('input', { type: 'checkbox', checked: s[key], onchange: (e) => { s[key] = e.target.checked; changed(); } }), ' ' + t(key));
+    const picker = h('input', { type: 'file', accept: '.json,application/json', hidden: true, id: 'picker', onchange: (e) => openFile(e.target) });
+    return [
+      h('div', { class: 'row files' },
+        btn(t('save'), () => download(fileName() + '.quiz.json', JSON.stringify(quiz, null, 1), 'application/json'), 'primary'),
+        btn(t('open'), () => picker.click()),
+        btn(t('paper'), () => download(fileName() + ' - ' + (lang === 'en' ? 'questions' : 'soal') + '.docx', Docx.build(quiz, t, false), WORD)),
+        btn(t('key'), () => download(fileName() + ' - ' + (lang === 'en' ? 'ANSWER KEY' : 'KUNCI') + '.docx', Docx.build(quiz, t, true), WORD)),
+        btn(t('newQuiz'), () => {
+          if (quiz.questions.length && !confirm(t('confirmNew'))) return;
+          quiz = Core.newQuiz(); attempt = null; save(); render();
+        }, 'quiet'),
+        picker),
+      h('p', { class: 'hint' }, t('fileWarn') + ' ' + t('draftNote')),
+      h('section', { class: 'card' },
+        field(t('title'), h('input', { type: 'text', value: quiz.title, oninput: (e) => { quiz.title = e.target.value; changed(); } })),
+        field(t('instructions'), area(quiz.instructions, (v) => { quiz.instructions = v; changed(); })),
+        h('details', {}, h('summary', {}, t('rules')),
+          field(t('timeLimit'), number('timeLimit', 600)),
+          field(t('passing'), number('passingScore', 100)),
+          tick('shuffle'), tick('oneAttempt'),
+          h('p', { class: 'hint' }, t('rulesNote')))),
+      ...(quiz.questions.length ? quiz.questions.map(card) : [h('p', { class: 'empty' }, t('empty'))]),
+      h('section', { class: 'adder' }, h('h2', {}, t('add')), h('div', { class: 'row' }, Core.TYPES.map((type) =>
+        btn('+ ' + t(type), () => {
+          const q = Core.newQuestion(type);
+          quiz.questions.push(q); attempt = null; save(); redraw(q.id + '-text');
+        })))),
+      h('p', { id: 'totals', class: 'totals', role: 'status' })
+    ];
+  }
+
+  function newAttempt() {
+    const seed = Math.floor(Math.random() * 1e9) + 1;
+    const mix = (list, k) => (quiz.settings.shuffle ? Core.shuffle(list, seed + k) : list);
+    const order = mix(quiz.questions, 0);
+    const choices = {};
+    order.forEach((q, i) => { if (q.choices) choices[q.id] = mix(q.choices.map((_, j) => j), i + 1); });
+    return { order, choices, answers: {}, marks: {}, done: false };
+  }
+
+  function keyText(q) {
+    if (q.choices) return q.correct.map((i) => q.choices[i]).join(', ');
+    if (q.type === 'truefalse') return t(String(q.correct));
+    return q.accepted.filter((a) => a.trim()).join(' / ');
+  }
+
+  function tryView() {
+    if (!quiz.questions.length) return [h('p', { class: 'empty' }, t('tryEmpty'))];
+    if (quiz.questions.some((q) => Core.problems(q).length)) return [h('p', { class: 'empty' }, t('tryUnfinished'))];
+    const a = attempt || (attempt = newAttempt());
+    const result = a.done ? Core.grade(quiz, a.answers, a.marks) : null;
+    const summary = () => {
+      const r = Core.grade(quiz, a.answers, a.marks);
+      const word = r.passed === null ? 'pending' : r.passed ? 'pass' : 'fail';
+      return [h('strong', { class: 'stamp ' + word }, t(word)), h('span', {}, t('score', { e: r.earned, t: r.total, p: r.percent }))];
+    };
+    const banner = a.done && h('div', { class: 'result', id: 'result', role: 'status', tabindex: '-1' }, summary());
+
+    const cards = a.order.map((q, n) => {
+      const kids = [h('h2', {}, `${n + 1}. `, h('span', { class: 'qtext' }, q.text)), h('p', { class: 'hint' }, `${q.points} ${t('points')} ${q.type === 'multi' ? t('chooseAll') : ''}`)];
+      if (q.choices) {
+        a.choices[q.id].forEach((i, pos) => kids.push(h('label', { class: 'pick' },
+          h('input', {
+            type: q.type === 'single' ? 'radio' : 'checkbox', name: 'try-' + q.id, disabled: a.done,
+            checked: (a.answers[q.id] || []).includes(i),
+            onchange: (e) => {
+              const cur = q.type === 'single' ? [] : (a.answers[q.id] || []).filter((x) => x !== i);
+              a.answers[q.id] = e.target.checked ? [...cur, i] : cur;
+            }
+          }), h('b', {}, letter(pos)), h('span', {}, q.choices[i]))));
+      } else if (q.type === 'truefalse') {
+        [true, false].forEach((v) => kids.push(h('label', { class: 'pick' },
+          h('input', { type: 'radio', name: 'try-' + q.id, disabled: a.done, checked: a.answers[q.id] === v, onchange: () => { a.answers[q.id] = v; } }),
+          h('span', {}, t(String(v))))));
+      } else {
+        const props = { disabled: a.done, 'aria-label': `${t('yourAnswer')} ${n + 1}`, rows: q.type === 'essay' ? 5 : 1 };
+        kids.push(area(a.answers[q.id] || '', (v) => { a.answers[q.id] = v; }, props));
+      }
+      let state = '';
+      if (result) {
+        const got = result.items.find((x) => x.id === q.id).got;
+        if (q.type === 'essay') {
+          if (q.guide) kids.push(h('p', { class: 'hint' }, q.guide));
+          kids.push(field(t('essayMark', { m: q.points }), h('input', {
+            type: 'number', class: 'points', min: '0', max: String(q.points), value: typeof a.marks[q.id] === 'number' ? String(a.marks[q.id]) : '',
+            oninput: (e) => {
+              if (e.target.value === '') delete a.marks[q.id]; else a.marks[q.id] = Number(e.target.value);
+              document.getElementById('result').replaceChildren(...summary());
+            }
+          })));
+        } else {
+          state = got > 0 ? 'right' : 'wrong';
+          kids.push(h('p', { class: 'verdict' }, (got > 0 ? '✔ ' + t('right') : '✘ ' + t('wrong')) + ` (${got}/${q.points})`));
+          if (!got) kids.push(h('p', {}, t('correctIs', { a: keyText(q) })));
+        }
+      }
+      return h('section', { class: 'card ' + state }, kids);
+    });
+
+    const action = a.done
+      ? btn(t('again'), () => { attempt = null; render(); window.scrollTo(0, 0); }, 'primary')
+      : btn(t('submit'), () => { a.done = true; render(); document.getElementById('result').focus(); window.scrollTo(0, 0); }, 'primary');
+    return [banner, h('h2', {}, quiz.title || t('untitled')), quiz.instructions && h('p', { class: 'pre' }, quiz.instructions), ...cards, h('div', { class: 'row' }, action)];
+  }
+
+  function render() {
+    t = I18n.make(lang);
+    document.documentElement.lang = lang;
+    document.title = 'Penta Quiz Tools - ' + t('app');
+    const scroll = window.scrollY;
+    const tabBtn = (name, label) => h('button', { type: 'button', class: 'tab', 'aria-pressed': String(tab === name), onclick: () => { tab = name; render(); window.scrollTo(0, 0); } }, label);
+    const langBtn = btn(lang === 'id' ? 'English' : 'Bahasa Indonesia', () => { lang = lang === 'id' ? 'en' : 'id'; store.set(LANG, lang); render(); }, 'quiet');
+    const main = h('main', {}, tab === 'edit' ? editView() : tryView());
+    document.getElementById('app').replaceChildren(
+      h('header', {}, h('h1', {}, t('app')), langBtn, h('nav', {}, tabBtn('edit', t('tabEdit')), tabBtn('try', t('tabTry')))),
+      main);
+    if (tab === 'edit') showTotals();
+    window.scrollTo(0, scroll);
+  }
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,279 @@
+// The screen: write questions, then try them and see the checking.
+(function () {
+  'use strict';
+  const DRAFT = 'penta-quiz-draft', LANG = 'penta-quiz-lang';
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); return true; } catch { return false; } }
+  };
+  let lang = store.get(LANG) === 'en' ? 'en' : 'id';
+  let t = I18n.make(lang);
+  let quiz = Core.newQuiz();
+  try { quiz = Core.load(JSON.parse(store.get(DRAFT))); } catch { /* no draft */ }
+  let tab = 'edit', attempt = null, draftOk = true;
+
+  // Text always goes in as text, never as HTML.
+  function h(tag, props, ...kids) {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(props || {})) {
+      if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (k in el && typeof v !== 'string') el[k] = v;
+      else el.setAttribute(k, v);
+    }
+    el.append(...kids.flat().filter((c) => c !== null && c !== false && c !== undefined));
+    return el;
+  }
+  const btn = (label, onclick, cls) => h('button', { type: 'button', class: cls || '', onclick }, label);
+  const letter = (i) => String.fromCharCode(65 + (i % 26));
+  const area = (value, oninput, props) => {
+    const el = h('textarea', { rows: 2, ...props, oninput: (e) => oninput(e.target.value) });
+    el.value = value;
+    return el;
+  };
+  const field = (label, control) => h('label', { class: 'field' }, h('span', {}, label), control);
+
+  function save() {
+    draftOk = store.set(DRAFT, JSON.stringify(quiz));
+  }
+  // Typing: save and update the messages only, so the cursor does not jump.
+  function changed(q, card) {
+    attempt = null;
+    save();
+    if (q) showProblems(q, card);
+    showTotals();
+  }
+  function redraw(focusId) {
+    render();
+    if (focusId) document.getElementById(focusId)?.focus();
+  }
+
+  function showProblems(q, card) {
+    const list = card.querySelector('.problems');
+    const found = Core.problems(q);
+    list.replaceChildren(...found.map((p) => h('li', {}, t(p))));
+    card.classList.toggle('unfinished', found.length > 0);
+  }
+  function showTotals() {
+    const el = document.getElementById('totals');
+    const points = quiz.questions.reduce((s, q) => s + q.points, 0);
+    const bad = quiz.questions.filter((q) => Core.problems(q).length).length;
+    el.textContent = t('total', { n: quiz.questions.length, p: points }) +
+      (bad ? ' · ' + t('unfinished', { n: bad }) : '') + (draftOk ? '' : ' · ' + t('draftFail'));
+  }
+
+  function download(name, data, type) {
+    const a = h('a', { href: URL.createObjectURL(new Blob([data], { type })), download: name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  }
+  const fileName = () => (quiz.title.trim().replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'quiz').slice(0, 60);
+  const WORD = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+  async function openFile(input) {
+    const file = input.files[0];
+    input.value = '';
+    if (!file) return;
+    let next;
+    try { next = Core.load(JSON.parse(await file.text())); } catch { alert(t('notQuiz')); return; }
+    if (quiz.questions.length && !confirm(t('confirmOpen'))) return;
+    quiz = next; attempt = null; save(); render();
+  }
+
+  function card(q, n) {
+    const el = h('section', { class: 'card', 'aria-label': `${t('question')} ${n + 1}` });
+    const touch = () => changed(q, el);
+    const body = [];
+
+    if (q.choices) {
+      body.push(h('p', { class: 'hint' }, t('markHint')));
+      q.choices.forEach((c, i) => {
+        const mark = h('input', {
+          type: q.type === 'single' ? 'radio' : 'checkbox', name: 'key-' + q.id,
+          checked: q.correct.includes(i), 'aria-label': `${t('correct')} ${letter(i)}`,
+          onchange: (e) => {
+            if (q.type === 'single') q.correct = [i];
+            else q.correct = e.target.checked ? [...q.correct, i].sort((a, b) => a - b) : q.correct.filter((x) => x !== i);
+            touch();
+          }
+        });
+        const text = h('input', {
+          type: 'text', id: `${q.id}-c${i}`, value: c, 'aria-label': `${t('choice')} ${letter(i)}`,
+          placeholder: `${t('choice')} ${letter(i)}`,
+          oninput: (e) => { q.choices[i] = e.target.value; touch(); }
+        });
+        const remove = btn('✕', () => {
+          q.choices.splice(i, 1);
+          q.correct = q.correct.filter((x) => x !== i).map((x) => (x > i ? x - 1 : x));
+          attempt = null; save(); redraw();
+        }, 'icon');
+        remove.setAttribute('aria-label', `${t('remove')} ${t('choice')} ${letter(i)}`);
+        body.push(h('div', { class: 'choice' }, h('label', { class: 'bubble' }, mark, h('b', {}, letter(i))), text, remove));
+      });
+      if (q.choices.length < 8) body.push(btn('+ ' + t('addChoice'), () => {
+        q.choices.push(''); attempt = null; save(); redraw(`${q.id}-c${q.choices.length - 1}`);
+      }, 'quiet'));
+    } else if (q.type === 'truefalse') {
+      body.push(h('fieldset', { class: 'tf' }, h('legend', {}, t('correct')), [true, false].map((v) =>
+        h('label', {}, h('input', { type: 'radio', name: 'key-' + q.id, checked: q.correct === v, onchange: () => { q.correct = v; touch(); } }), ' ' + t(String(v))))));
+    } else if (q.type === 'short') {
+      body.push(field(t('accepted'), area(q.accepted.join('\n'), (v) => { q.accepted = v.split('\n'); touch(); })));
+    } else {
+      body.push(field(t('guide'), area(q.guide, (v) => { q.guide = v; touch(); }, { rows: 3 })));
+    }
+
+    const move = (d) => {
+      const list = quiz.questions;
+      [list[n], list[n + d]] = [list[n + d], list[n]];
+      attempt = null; save(); redraw();
+    };
+    el.append(
+      h('div', { class: 'cardhead' },
+        h('h2', {}, `${n + 1}. ${t(q.type)}`),
+        field(t('pointsLabel'), h('input', { type: 'number', class: 'points', min: '0', max: '1000', step: '1', value: String(q.points), oninput: (e) => { q.points = Math.max(0, Number(e.target.value) || 0); touch(); } }))),
+      field(t('question'), area(q.text, (v) => { q.text = v; touch(); }, { id: q.id + '-text' })),
+      ...body,
+      h('ul', { class: 'problems' }),
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'quiet', disabled: n === 0, onclick: () => move(-1) }, '↑ ' + t('up')),
+        h('button', { type: 'button', class: 'quiet', disabled: n === quiz.questions.length - 1, onclick: () => move(1) }, '↓ ' + t('down')),
+        btn(t('copy'), () => {
+          const c = JSON.parse(JSON.stringify(q));
+          c.id = Core.newQuestion(q.type).id;
+          quiz.questions.splice(n + 1, 0, c); attempt = null; save(); redraw(c.id + '-text');
+        }, 'quiet'),
+        btn(t('delete'), () => {
+          if (q.text.trim() && !confirm(t('confirmDelete'))) return;
+          quiz.questions.splice(n, 1); attempt = null; save(); redraw();
+        }, 'quiet danger')));
+    showProblems(q, el);
+    return el;
+  }
+
+  function editView() {
+    const s = quiz.settings;
+    const number = (key, max) => h('input', { type: 'number', min: '0', max: String(max), value: String(s[key]), oninput: (e) => { s[key] = Math.min(max, Math.max(0, Number(e.target.value) || 0)); changed(); } });
+    const tick = (key) => h('label', { class: 'tick' }, h('input', { type: 'checkbox', checked: s[key], onchange: (e) => { s[key] = e.target.checked; changed(); } }), ' ' + t(key));
+    const picker = h('input', { type: 'file', accept: '.json,application/json', hidden: true, id: 'picker', onchange: (e) => openFile(e.target) });
+    return [
+      h('div', { class: 'row files' },
+        btn(t('save'), () => download(fileName() + '.quiz.json', JSON.stringify(quiz, null, 1), 'application/json'), 'primary'),
+        btn(t('open'), () => picker.click()),
+        btn(t('paper'), () => download(fileName() + ' - ' + (lang === 'en' ? 'questions' : 'soal') + '.docx', Docx.build(quiz, t, false), WORD)),
+        btn(t('key'), () => download(fileName() + ' - ' + (lang === 'en' ? 'ANSWER KEY' : 'KUNCI') + '.docx', Docx.build(quiz, t, true), WORD)),
+        btn(t('newQuiz'), () => {
+          if (quiz.questions.length && !confirm(t('confirmNew'))) return;
+          quiz = Core.newQuiz(); attempt = null; save(); render();
+        }, 'quiet'),
+        picker),
+      h('p', { class: 'hint' }, t('fileWarn') + ' ' + t('draftNote')),
+      h('section', { class: 'card' },
+        field(t('title'), h('input', { type: 'text', value: quiz.title, oninput: (e) => { quiz.title = e.target.value; changed(); } })),
+        field(t('instructions'), area(quiz.instructions, (v) => { quiz.instructions = v; changed(); })),
+        h('details', {}, h('summary', {}, t('rules')),
+          field(t('timeLimit'), number('timeLimit', 600)),
+          field(t('passing'), number('passingScore', 100)),
+          tick('shuffle'), tick('oneAttempt'),
+          h('p', { class: 'hint' }, t('rulesNote')))),
+      ...(quiz.questions.length ? quiz.questions.map(card) : [h('p', { class: 'empty' }, t('empty'))]),
+      h('section', { class: 'adder' }, h('h2', {}, t('add')), h('div', { class: 'row' }, Core.TYPES.map((type) =>
+        btn('+ ' + t(type), () => {
+          const q = Core.newQuestion(type);
+          quiz.questions.push(q); attempt = null; save(); redraw(q.id + '-text');
+        })))),
+      h('p', { id: 'totals', class: 'totals', role: 'status' })
+    ];
+  }
+
+  function newAttempt() {
+    const seed = Math.floor(Math.random() * 1e9) + 1;
+    const mix = (list, k) => (quiz.settings.shuffle ? Core.shuffle(list, seed + k) : list);
+    const order = mix(quiz.questions, 0);
+    const choices = {};
+    order.forEach((q, i) => { if (q.choices) choices[q.id] = mix(q.choices.map((_, j) => j), i + 1); });
+    return { order, choices, answers: {}, marks: {}, done: false };
+  }
+
+  function keyText(q) {
+    if (q.choices) return q.correct.map((i) => q.choices[i]).join(', ');
+    if (q.type === 'truefalse') return t(String(q.correct));
+    return q.accepted.filter((a) => a.trim()).join(' / ');
+  }
+
+  function tryView() {
+    if (!quiz.questions.length) return [h('p', { class: 'empty' }, t('tryEmpty'))];
+    if (quiz.questions.some((q) => Core.problems(q).length)) return [h('p', { class: 'empty' }, t('tryUnfinished'))];
+    const a = attempt || (attempt = newAttempt());
+    const result = a.done ? Core.grade(quiz, a.answers, a.marks) : null;
+    const summary = () => {
+      const r = Core.grade(quiz, a.answers, a.marks);
+      const word = r.passed === null ? 'pending' : r.passed ? 'pass' : 'fail';
+      return [h('strong', { class: 'stamp ' + word }, t(word)), h('span', {}, t('score', { e: r.earned, t: r.total, p: r.percent }))];
+    };
+    const banner = a.done && h('div', { class: 'result', id: 'result', role: 'status', tabindex: '-1' }, summary());
+
+    const cards = a.order.map((q, n) => {
+      const kids = [h('h2', {}, `${n + 1}. `, h('span', { class: 'qtext' }, q.text)), h('p', { class: 'hint' }, `${q.points} ${t('points')} ${q.type === 'multi' ? t('chooseAll') : ''}`)];
+      if (q.choices) {
+        a.choices[q.id].forEach((i, pos) => kids.push(h('label', { class: 'pick' },
+          h('input', {
+            type: q.type === 'single' ? 'radio' : 'checkbox', name: 'try-' + q.id, disabled: a.done,
+            checked: (a.answers[q.id] || []).includes(i),
+            onchange: (e) => {
+              const cur = q.type === 'single' ? [] : (a.answers[q.id] || []).filter((x) => x !== i);
+              a.answers[q.id] = e.target.checked ? [...cur, i] : cur;
+            }
+          }), h('b', {}, letter(pos)), h('span', {}, q.choices[i]))));
+      } else if (q.type === 'truefalse') {
+        [true, false].forEach((v) => kids.push(h('label', { class: 'pick' },
+          h('input', { type: 'radio', name: 'try-' + q.id, disabled: a.done, checked: a.answers[q.id] === v, onchange: () => { a.answers[q.id] = v; } }),
+          h('span', {}, t(String(v))))));
+      } else {
+        const props = { disabled: a.done, 'aria-label': `${t('yourAnswer')} ${n + 1}`, rows: q.type === 'essay' ? 5 : 1 };
+        kids.push(area(a.answers[q.id] || '', (v) => { a.answers[q.id] = v; }, props));
+      }
+      let state = '';
+      if (result) {
+        const got = result.items.find((x) => x.id === q.id).got;
+        if (q.type === 'essay') {
+          if (q.guide) kids.push(h('p', { class: 'hint' }, q.guide));
+          kids.push(field(t('essayMark', { m: q.points }), h('input', {
+            type: 'number', class: 'points', min: '0', max: String(q.points), value: typeof a.marks[q.id] === 'number' ? String(a.marks[q.id]) : '',
+            oninput: (e) => {
+              if (e.target.value === '') delete a.marks[q.id]; else a.marks[q.id] = Number(e.target.value);
+              document.getElementById('result').replaceChildren(...summary());
+            }
+          })));
+        } else {
+          state = got > 0 ? 'right' : 'wrong';
+          kids.push(h('p', { class: 'verdict' }, (got > 0 ? '✔ ' + t('right') : '✘ ' + t('wrong')) + ` (${got}/${q.points})`));
+          if (!got) kids.push(h('p', {}, t('correctIs', { a: keyText(q) })));
+        }
+      }
+      return h('section', { class: 'card ' + state }, kids);
+    });
+
+    const action = a.done
+      ? btn(t('again'), () => { attempt = null; render(); window.scrollTo(0, 0); }, 'primary')
+      : btn(t('submit'), () => { a.done = true; render(); document.getElementById('result').focus(); window.scrollTo(0, 0); }, 'primary');
+    return [banner, h('h2', {}, quiz.title || t('untitled')), quiz.instructions && h('p', { class: 'pre' }, quiz.instructions), ...cards, h('div', { class: 'row' }, action)];
+  }
+
+  function render() {
+    t = I18n.make(lang);
+    document.documentElement.lang = lang;
+    document.title = 'Penta Quiz Tools - ' + t('app');
+    const scroll = window.scrollY;
+    const tabBtn = (name, label) => h('button', { type: 'button', class: 'tab', 'aria-pressed': String(tab === name), onclick: () => { tab = name; render(); window.scrollTo(0, 0); } }, label);
+    const langBtn = btn(lang === 'id' ? 'English' : 'Bahasa Indonesia', () => { lang = lang === 'id' ? 'en' : 'id'; store.set(LANG, lang); render(); }, 'quiet');
+    const main = h('main', {}, tab === 'edit' ? editView() : tryView());
+    document.getElementById('app').replaceChildren(
+      h('header', {}, h('h1', {}, t('app')), langBtn, h('nav', {}, tabBtn('edit', t('tabEdit')), tabBtn('try', t('tabTry')))),
+      main);
+    if (tab === 'edit') showTotals();
+    window.scrollTo(0, scroll);
+  }
+
+  render();
+})();
