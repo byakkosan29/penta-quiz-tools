@@ -1,6 +1,6 @@
 # Penta Quiz Tools
 
-Write quizzes with an answer key, try them, and print them. Indonesian and English. Works offline.
+Write quizzes with an answer key and versions, check them, and export them. Running the test is done elsewhere. Indonesian and English. Works offline.
 
 ## Use
 Download `Quiz-Maker.html` and open it in Chrome or Edge.
@@ -16,8 +16,8 @@ Download `Quiz-Maker.html` and open it in Chrome or Edge.
 
 Nothing is sent to the internet by the app. A draft stays in the browser on that device.
 
-## Next (not built yet)
-A test server on your office Wi-Fi: takers open a link, type name and test code, answer with a time limit, one attempt each; you see and export all scores.
+## Versions and sets
+Each question is a topic. Press **+ Version** to write another version of it (up to 5, any question type, same points). **Set** A uses version A of every topic, Set B uses version B. A topic with fewer versions repeats them. Choose the set before you download, copy or try.
 
 ## For developers
 `node build.mjs` after any change in `src/`. Tests: `python3 -m pytest -q` (Node 18+, Playwright).

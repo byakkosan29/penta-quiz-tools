@@ -52,3 +52,9 @@ details[open] summary::before { content: "▾"; }
 .suggest button.starter { display: block; width: 100%; text-align: left; margin: 6px 0; }
 .copystate { font-weight: 600; color: var(--pen); margin: 8px 0 0; }
 .copystate:empty { display: none; }
+.versions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+button.version { min-width: 52px; font-weight: 700; }
+button.version[aria-pressed="true"] { background: var(--pen); border-color: var(--pen); color: #fff; }
+select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
+.sets { display: flex; flex-wrap: wrap; gap: 20px; border: 1px solid var(--line); border-radius: 6px; background: var(--sheet); margin: 12px 0 0; padding: 4px 14px 8px; }
+.sets label { display: flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 700; }

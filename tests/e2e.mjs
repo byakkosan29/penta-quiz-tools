@@ -66,6 +66,31 @@ await page.getByRole('button', { name: 'Try again' }).click();
 await page.getByRole('button', { name: 'Submit answers' }).click();
 assert.match(await page.locator('#result').textContent(), /FAIL.*0 of 2/);
 
+// Version B of question 1, with another type, then Set B everywhere.
+await page.getByRole('button', { name: 'Write questions' }).click();
+await one.getByRole('button', { name: '+ Version' }).click();
+await one.getByLabel('Question type of this version').selectOption('truefalse');
+await one.getByLabel('Question', { exact: true }).fill('A helmet is required.');
+assert.match(await page.locator('#totals').textContent(), /1 questions not finished/);
+await one.getByLabel('True', { exact: true }).check();
+assert.doesNotMatch(await page.locator('#totals').textContent(), /not finished/);
+if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
+assert.match(await two.textContent(), /Set B uses version A/);
+await page.getByRole('radio', { name: 'B', exact: true }).check();
+const setB = await grab('Question paper (Word)');
+assert.match(setB.name, /Set B - questions\.docx$/);
+await page.getByRole('button', { name: 'Copy question paper (Google Docs)' }).click();
+const copied = await page.evaluate(() => window.copied);
+assert.ok(copied.includes('A helmet is required.') && !copied.includes('Which helmet?'));
+await page.getByRole('button', { name: 'Try & check' }).click();
+await page.locator('label.pick', { hasText: 'True' }).click();
+await page.getByLabel('Your answer').fill('2');
+await page.getByRole('button', { name: 'Submit answers' }).click();
+assert.match(await page.locator('#result').textContent(), /2 of 2 points/);
+await page.getByRole('button', { name: 'Write questions' }).click();
+await one.getByRole('button', { name: 'Version A' }).click();
+assert.equal(await one.getByLabel('Question', { exact: true }).inputValue(), 'Which helmet?');
+
 await page.reload();
 assert.equal(await page.getByLabel('Quiz title').inputValue(), 'Safety <b>', 'draft kept');
 await page.getByRole('button', { name: 'New quiz' }).click();
@@ -74,7 +99,6 @@ await page.locator('#picker').setInputFiles({ name: 'q.json', mimeType: 'applica
 await page.getByRole('region', { name: 'Question 2' }).waitFor();
 const wide = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
 assert.ok(!wide, 'sideways scroll on phone');
-if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT, fullPage: true });
 assert.deepEqual(errors, []);
 assert.deepEqual(requests, []);
 await browser.close();

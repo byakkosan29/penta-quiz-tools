@@ -4,6 +4,8 @@
   'use strict';
   const TYPES = ['single', 'multi', 'truefalse', 'short', 'essay'];
 
+  const MAX_VERSIONS = 5;
+
   const uid = () => 'q' + Math.random().toString(36).slice(2, 9);
 
   function newQuestion(type) {
@@ -40,23 +42,47 @@
       shuffle: s.shuffle !== false,
       oneAttempt: s.oneAttempt !== false
     };
-    quiz.questions = data.questions.filter((q) => q && TYPES.includes(q.type)).map((q) => {
-      const out = newQuestion(q.type);
-      if (str(q.id)) out.id = q.id;
-      out.text = str(q.text);
-      out.points = num(q.points, out.points, 0, 1000);
-      if (out.choices) {
-        out.choices = (Array.isArray(q.choices) ? q.choices : []).map(str);
-        out.correct = (Array.isArray(q.correct) ? q.correct : [])
-          .filter((i) => Number.isInteger(i) && i >= 0 && i < out.choices.length);
-        if (q.type === 'single') out.correct = out.correct.slice(0, 1);
-      }
-      if (q.type === 'truefalse') out.correct = typeof q.correct === 'boolean' ? q.correct : null;
-      if (q.type === 'short') out.accepted = (Array.isArray(q.accepted) ? q.accepted : []).map(str);
-      if (q.type === 'essay') out.guide = str(q.guide);
-      return out;
+    const valid = (q) => q && TYPES.includes(q.type);
+    quiz.questions = data.questions.filter(valid).map((q) => {
+      const topic = clean(q);
+      const alts = (Array.isArray(q.alts) ? q.alts : []).filter(valid).slice(0, MAX_VERSIONS - 1)
+        .map((a) => ({ ...clean(a), points: topic.points }));
+      if (alts.length) topic.alts = alts;
+      return topic;
     });
     return quiz;
+  }
+
+  function clean(q) {
+    const out = newQuestion(q.type);
+    if (str(q.id)) out.id = q.id;
+    out.text = str(q.text);
+    out.points = num(q.points, out.points, 0, 1000);
+    if (out.choices) {
+      out.choices = (Array.isArray(q.choices) ? q.choices : []).map(str);
+      out.correct = (Array.isArray(q.correct) ? q.correct : [])
+        .filter((i) => Number.isInteger(i) && i >= 0 && i < out.choices.length);
+      if (q.type === 'single') out.correct = out.correct.slice(0, 1);
+    }
+    if (q.type === 'truefalse') out.correct = typeof q.correct === 'boolean' ? q.correct : null;
+    if (q.type === 'short') out.accepted = (Array.isArray(q.accepted) ? q.accepted : []).map(str);
+    if (q.type === 'essay') out.guide = str(q.guide);
+    return out;
+  }
+
+  // A question is a topic: version A is the question itself, B, C... are in alts.
+  const versions = (topic) => [topic, ...(topic.alts || [])];
+  const setCount = (quiz) => Math.max(1, ...quiz.questions.map((q) => versions(q).length));
+  // The paper for one set (0 = A). A topic with fewer versions starts again at A.
+  function variant(quiz, set) {
+    return {
+      ...quiz,
+      questions: quiz.questions.map((topic) => {
+        const all = versions(topic);
+        const { alts, ...one } = all[set % all.length];
+        return { ...one, points: topic.points };
+      })
+    };
   }
 
   // What is still missing, as message codes the screen translates.
@@ -118,18 +144,6 @@
     return { earned, total, waiting, percent: pct(earned), passed, items };
   }
 
-  // Same seed = same order. Used so each taker gets a different order.
-  function shuffle(list, seed) {
-    let s = seed >>> 0 || 1;
-    const rand = () => ((s = (Math.imul(s, 48271) >>> 0) % 2147483647 || 1) / 2147483647);
-    const a = list.slice();
-    for (let i = a.length - 1; i > 0; i--) {
-      const j = Math.floor(rand() * (i + 1));
-      [a[i], a[j]] = [a[j], a[i]];
-    }
-    return a;
-  }
-
-  const api = { TYPES, newQuestion, newQuiz, load, problems, normalize, checkOne, grade, shuffle };
+  const api = { TYPES, MAX_VERSIONS, newQuestion, newQuiz, load, versions, setCount, variant, problems, normalize, checkOne, grade };
   if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);

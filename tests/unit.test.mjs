@@ -50,11 +50,23 @@ test('save then open keeps the quiz; bad files are refused', () => {
   assert.equal(odd.questions.length, 1);
   assert.deepEqual(odd.questions[0].correct, []);
 });
-test('shuffle keeps every item and repeats for the same seed', () => {
-  const list = [1, 2, 3, 4, 5, 6, 7, 8];
-  assert.deepEqual(Core.shuffle(list, 7), Core.shuffle(list, 7));
-  assert.deepEqual(Core.shuffle(list, 7).sort(), list);
-  assert.notDeepEqual(Core.shuffle(list, 7), Core.shuffle(list, 8));
+test('versions: saved, opened, and picked per set', () => {
+  const quiz = sample();
+  quiz.questions[0].alts = [q('short', { id: 'a2', accepted: ['SETBANSWER'], points: 9 })];
+  quiz.questions[1].alts = [q('truefalse', { id: 'b2', correct: true }), q('essay', { id: 'b3', guide: 'g' })];
+  const opened = Core.load(JSON.parse(JSON.stringify(quiz)));
+  assert.equal(Core.setCount(opened), 3);
+  const ids = (set) => Core.variant(opened, set).questions.map((x) => x.id);
+  assert.deepEqual(ids(0), ['a', 'b', 'c', 'd', 'e']);
+  assert.deepEqual(ids(1), ['a2', 'b2', 'c', 'd', 'e']);
+  assert.deepEqual(ids(2), ['a', 'b3', 'c', 'd', 'e']);
+  for (const set of [0, 1, 2]) assert.equal(Core.grade(Core.variant(opened, set), {}).total, 10);
+  const t = I18n.make('en');
+  assert.ok(!Docx.plain(Core.variant(opened, 1), t, false).includes('SETBANSWER'));
+  assert.ok(Docx.plain(Core.variant(opened, 1), t, true).includes('SETBANSWER'));
+  assert.ok(!Docx.plain(Core.variant(opened, 0), t, true).includes('SETBANSWER'));
+  quiz.questions[0].alts = Array.from({ length: 9 }, () => q('short'));
+  assert.equal(Core.setCount(Core.load(quiz)), Core.MAX_VERSIONS);
 });
 test('question paper has no answers; answer key has them', () => {
   const t = I18n.make('en'), text = (key) => Buffer.from(Docx.build(sample(), t, key)).toString('utf8');
