@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-qZAMFwXgMcvttyr9oURov177pNBSjcHc1pU+waMp9jk='; style-src 'sha256-aZnTEiJEzcjjfnXnsCqbbnjEJW2BFSER1X+BG2YmES0='; img-src data:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Hf0SxWJkmC06VaHINjx7MuoNHiSci2UE28TQWT5QHy0='; style-src 'sha256-mpzUzRofPjwdSYhX2B2xKu+f1twtfURIoaXkCNDTPC4='; img-src data:; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:,">
 <title>Penta Quiz Tools</title>
 <style>/* Exam paper: white sheets on a grey-green desk, blue pen ink, red marking pen. */
@@ -60,23 +60,19 @@ details[open] summary::before { content: "▾"; }
 .suggest button.starter { display: block; width: 100%; text-align: left; margin: 6px 0; }
 .copystate { font-weight: 600; color: var(--pen); margin: 8px 0 0; }
 .copystate:empty { display: none; }
-.versions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
-button.version { min-width: 52px; font-weight: 700; }
-button.version[aria-pressed="true"] { background: var(--pen); border-color: var(--pen); color: #fff; }
-select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); }
-.sets { display: flex; flex-wrap: wrap; gap: 20px; border: 1px solid var(--line); border-radius: 6px; background: var(--sheet); margin: 12px 0 0; padding: 4px 14px 8px; }
-.sets label { display: flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 700; }
+.sets { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+button.settab { font-weight: 700; }
+button.settab[aria-pressed="true"] { background: var(--pen); border-color: var(--pen); color: #fff; }
 </style>
 </head>
 <body>
 <div id="app"></div>
-<script>// Quiz rules: data shape, checking, scoring, shuffle. No screen code here,
-// so the future Wi-Fi server can reuse it to check answers.
+<script>// Quiz rules: data shape, sets, checking and scoring. No screen code here.
 (function (root) {
   'use strict';
   const TYPES = ['single', 'multi', 'truefalse', 'short', 'essay'];
 
-  const MAX_VERSIONS = 5;
+  const MAX_SETS = 5;
 
   const uid = () => 'q' + Math.random().toString(36).slice(2, 9);
 
@@ -91,9 +87,9 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
 
   function newQuiz() {
     return {
-      format: 'penta-quiz', version: 1, title: '', instructions: '',
+      format: 'penta-quiz', version: 2, title: '', instructions: '',
       settings: { timeLimit: 0, passingScore: 70, shuffle: true, oneAttempt: true },
-      questions: []
+      sets: [[]] // Set A, B, C... each its own list of questions
     };
   }
 
@@ -103,7 +99,7 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
 
   // Turns an opened file into a safe quiz object. Throws if it is not a quiz.
   function load(data) {
-    if (!data || data.format !== 'penta-quiz' || !Array.isArray(data.questions)) throw new Error('notQuiz');
+    if (!data || data.format !== 'penta-quiz' || !(Array.isArray(data.sets) || Array.isArray(data.questions))) throw new Error('notQuiz');
     const s = data.settings || {};
     const quiz = newQuiz();
     quiz.title = str(data.title);
@@ -114,15 +110,20 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
       shuffle: s.shuffle !== false,
       oneAttempt: s.oneAttempt !== false
     };
-    const valid = (q) => q && TYPES.includes(q.type);
-    quiz.questions = data.questions.filter(valid).map((q) => {
-      const topic = clean(q);
-      const alts = (Array.isArray(q.alts) ? q.alts : []).filter(valid).slice(0, MAX_VERSIONS - 1)
-        .map((a) => ({ ...clean(a), points: topic.points }));
-      if (alts.length) topic.alts = alts;
-      return topic;
-    });
+    const sets = Array.isArray(data.sets) ? data.sets : fromOld(data.questions);
+    quiz.sets = sets.filter(Array.isArray).slice(0, MAX_SETS).map((list) => list.filter(valid).map(clean));
+    if (!quiz.sets.length) quiz.sets = [[]];
     return quiz;
+  }
+
+  const valid = (q) => q && TYPES.includes(q.type);
+
+  // Older files had one list, sometimes with per-question versions in "alts".
+  function fromOld(questions) {
+    const topics = questions.filter(valid).map((q) => [q, ...(Array.isArray(q.alts) ? q.alts.filter(valid) : [])]);
+    const count = Math.min(MAX_SETS, Math.max(1, ...topics.map((all) => all.length)));
+    return Array.from({ length: count }, (_, i) =>
+      topics.map((all) => ({ ...all[i % all.length], points: all[0].points })));
   }
 
   function clean(q) {
@@ -142,19 +143,9 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
     return out;
   }
 
-  // A question is a topic: version A is the question itself, B, C... are in alts.
-  const versions = (topic) => [topic, ...(topic.alts || [])];
-  const setCount = (quiz) => Math.max(1, ...quiz.questions.map((q) => versions(q).length));
-  // The paper for one set (0 = A). A topic with fewer versions starts again at A.
+  // One set (0 = A) as a plain quiz, ready to check or export.
   function variant(quiz, set) {
-    return {
-      ...quiz,
-      questions: quiz.questions.map((topic) => {
-        const all = versions(topic);
-        const { alts, ...one } = all[set % all.length];
-        return { ...one, points: topic.points };
-      })
-    };
+    return { ...quiz, questions: quiz.sets[set] };
   }
 
   // What is still missing, as message codes the screen translates.
@@ -216,7 +207,7 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
     return { earned, total, waiting, percent: pct(earned), passed, items };
   }
 
-  const api = { TYPES, MAX_VERSIONS, newQuestion, newQuiz, load, versions, setCount, variant, problems, normalize, checkOne, grade };
+  const api = { TYPES, MAX_SETS, newQuestion, newQuiz, load, variant, problems, normalize, checkOne, grade };
   if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);
 
@@ -357,16 +348,12 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
     instructions: ['Petunjuk untuk peserta', 'Instructions for takers'],
     rules: ['Aturan tes', 'Test rules'],
     passing: ['Nilai lulus (%)', 'Passing score (%)'],
-    version: ['Versi', 'Version'],
-    addVersion: ['+ Versi', '+ Version'],
-    removeVersion: ['Hapus versi ini', 'Remove this version'],
-    confirmVersion: ['Hapus versi ini?', 'Remove this version?'],
-    versionType: ['Jenis soal versi ini', 'Question type of this version'],
-    confirmType: ['Ganti jenis soal? Jawaban versi ini dihapus.', 'Change the type? The answers of this version are cleared.'],
     set: ['Set', 'Set'],
-    setHint: ['Word, Google Docs, dan Coba memakai set yang dipilih.', 'Word, Google Docs and Try use the chosen set.'],
-    repeats: ['Set {s} memakai versi {v} untuk soal ini.', 'Set {s} uses version {v} of this question.'],
-    notDone: ['belum lengkap', 'not finished'],
+    addSet: ['+ Set', '+ Set'],
+    copySet: ['Salin set ini', 'Copy this set'],
+    removeSet: ['Hapus set ini', 'Remove this set'],
+    confirmSet: ['Hapus set ini beserta semua soalnya?', 'Remove this set and all its questions?'],
+    setHint: ['Setiap set punya soal sendiri. Word, Google Docs, dan Coba memakai set yang terbuka.', 'Each set has its own questions. Word, Google Docs and Try use the open set.'],
     empty: ['Belum ada soal. Pilih jenis soal di bawah untuk mulai.', 'No questions yet. Pick a question type below to start.'],
     add: ['Tambah soal', 'Add a question'],
     single: ['Pilihan ganda', 'Multiple choice'],
@@ -509,7 +496,6 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
   let quiz = Core.newQuiz();
   try { quiz = Core.load(JSON.parse(store.get(DRAFT))); } catch { /* no draft */ }
   let tab = 'edit', attempt = null, draftOk = true, setIndex = 0;
-  const shown = {}; // topic id -> which version is open
 
   // Text always goes in as text, never as HTML.
   function h(tag, props, ...kids) {
@@ -547,37 +533,47 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
   }
 
   const unfinished = (q) => Core.problems(q).length > 0;
-  const openVersion = (topic) => Math.min(shown[topic.id] || 0, Core.versions(topic).length - 1);
-  function showProblems(topic, card) {
-    const all = Core.versions(topic);
-    card.querySelector('.problems').replaceChildren(...Core.problems(all[openVersion(topic)]).map((p) => h('li', {}, t(p))));
-    card.querySelectorAll('.version').forEach((b, i) => {
-      const bad = unfinished(all[i]);
-      b.textContent = letter(i) + (bad ? ' !' : '');
-      b.setAttribute('aria-label', `${t('version')} ${letter(i)}${bad ? ', ' + t('notDone') : ''}`);
-    });
-    card.classList.toggle('unfinished', all.some(unfinished));
+  const list = () => quiz.sets[setIndex]; // questions of the open set
+  const hasQuestions = () => quiz.sets.some((s) => s.length);
+  function showProblems(q, card) {
+    const found = Core.problems(q);
+    card.querySelector('.problems').replaceChildren(...found.map((p) => h('li', {}, t(p))));
+    card.classList.toggle('unfinished', found.length > 0);
   }
   function showTotals() {
     const el = document.getElementById('totals');
-    const points = quiz.questions.reduce((s, q) => s + q.points, 0);
-    const bad = quiz.questions.filter((q) => Core.versions(q).some(unfinished)).length;
-    el.textContent = t('total', { n: quiz.questions.length, p: points }) +
+    const points = list().reduce((s, q) => s + q.points, 0);
+    const bad = list().filter(unfinished).length;
+    el.textContent = (quiz.sets.length > 1 ? `${t('set')} ${letter(setIndex)}: ` : '') +
+      t('total', { n: list().length, p: points }) +
       (bad ? ' · ' + t('unfinished', { n: bad }) : '') + (draftOk ? '' : ' · ' + t('draftFail'));
   }
 
-  // The chosen set as a plain quiz, with "Set B" in its title.
+  // The open set as a plain quiz, with "Set B" in its title.
   function chosenSet() {
     const paper = Core.variant(quiz, setIndex);
-    if (Core.setCount(quiz) > 1) paper.title = `${quiz.title || t('untitled')} - ${t('set')} ${letter(setIndex)}`;
+    if (quiz.sets.length > 1) paper.title = `${quiz.title || t('untitled')} - ${t('set')} ${letter(setIndex)}`;
     return paper;
   }
-  function setPicker() {
-    const count = Core.setCount(quiz);
-    setIndex = Math.min(setIndex, count - 1);
-    if (count === 1) return null;
-    return h('fieldset', { class: 'sets' }, h('legend', {}, t('set')), Array.from({ length: count }, (_, i) =>
-      h('label', {}, h('input', { type: 'radio', name: 'set', id: 'set-' + i, checked: i === setIndex, onchange: () => { setIndex = i; attempt = null; redraw('set-' + i); } }), ' ' + letter(i))));
+  function openSet(i) {
+    setIndex = i; attempt = null; redraw('set-' + i);
+  }
+  const setTabs = () => quiz.sets.map((_, i) => h('button', {
+    type: 'button', class: 'settab', id: 'set-' + i, 'aria-pressed': String(i === setIndex), onclick: () => openSet(i)
+  }, `${t('set')} ${letter(i)}`));
+  // Add, copy and remove whole sets.
+  function setBar() {
+    const room = quiz.sets.length < Core.MAX_SETS;
+    const add = (questions) => { quiz.sets.push(questions); save(); openSet(quiz.sets.length - 1); };
+    return h('section', { class: 'setbar' },
+      h('div', { class: 'sets' }, setTabs(), room && btn(t('addSet'), () => add([]))),
+      h('div', { class: 'sets' },
+        room && btn(t('copySet'), () => add(list().map((q) => ({ ...JSON.parse(JSON.stringify(q)), id: Core.newQuestion(q.type).id }))), 'quiet'),
+        quiz.sets.length > 1 && btn(t('removeSet'), () => {
+          if (list().length && !confirm(t('confirmSet'))) return;
+          quiz.sets.splice(setIndex, 1); save(); openSet(Math.max(0, setIndex - 1));
+        }, 'quiet danger')),
+      h('p', { class: 'hint' }, t('setHint')));
   }
 
   function download(name, data, type) {
@@ -611,54 +607,13 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
     if (!file) return;
     let next;
     try { next = Core.load(JSON.parse(await file.text())); } catch { alert(t('notQuiz')); return; }
-    if (quiz.questions.length && !confirm(t('confirmOpen'))) return;
-    quiz = next; attempt = null; save(); render();
+    if (hasQuestions() && !confirm(t('confirmOpen'))) return;
+    quiz = next; setIndex = 0; attempt = null; save(); render();
   }
 
-  // Version controls of one topic: tabs A, B, C, add, remove, and the type.
-  function versionBar(topic, n, q, vi) {
-    const count = Core.versions(topic).length;
-    const done = (focus) => { attempt = null; save(); redraw(focus); };
-    const tabs = count > 1 ? Core.versions(topic).map((v, i) => h('button', {
-      type: 'button', class: 'version', id: `${topic.id}-v${i}`, 'aria-pressed': String(i === vi),
-      onclick: () => { shown[topic.id] = i; redraw(`${topic.id}-v${i}`); }
-    }, letter(i))) : [];
-    const add = count < Core.MAX_VERSIONS && btn(t('addVersion'), () => {
-      const next = { ...Core.newQuestion(q.type), points: topic.points };
-      topic.alts = [...(topic.alts || []), next];
-      shown[topic.id] = count;
-      done(next.id + '-text');
-    }, 'quiet');
-    const remove = count > 1 && btn(t('removeVersion'), () => {
-      if (q.text.trim() && !confirm(t('confirmVersion'))) return;
-      const all = Core.versions(topic).filter((_, i) => i !== vi);
-      const first = all[0], rest = all.slice(1);
-      delete first.alts;
-      if (rest.length) first.alts = rest;
-      shown[first.id] = Math.max(0, vi - 1);
-      quiz.questions[n] = first;
-      done();
-    }, 'quiet danger');
-    const type = count > 1 && h('select', { id: q.id + '-type', onchange: (e) => {
-      const old = q.choices ? q.choices.some((c) => c.trim()) : unfinished(q) === false;
-      const keep = q.choices && ['single', 'multi'].includes(e.target.value);
-      if (old && !keep && !confirm(t('confirmType'))) { e.target.value = q.type; return; }
-      const next = { ...Core.newQuestion(e.target.value), id: q.id, text: q.text, points: topic.points };
-      if (keep) { next.choices = q.choices; next.correct = e.target.value === 'single' ? q.correct.slice(0, 1) : q.correct; }
-      if (vi === 0) { if (topic.alts) next.alts = topic.alts; quiz.questions[n] = next; } else topic.alts[vi - 1] = next;
-      done(q.id + '-type');
-    } }, Core.TYPES.map((v) => h('option', { value: v, selected: v === q.type }, t(v))));
-    const sets = Core.setCount(quiz);
-    const repeats = [];
-    for (let i = count; i < sets; i++) repeats.push(h('p', { class: 'hint' }, t('repeats', { s: letter(i), v: letter(i % count) })));
-    return [h('div', { class: 'versions' }, tabs, add, remove), type && field(t('versionType'), type), ...repeats];
-  }
-
-  function card(topic, n) {
-    const vi = openVersion(topic);
-    const q = Core.versions(topic)[vi];
+  function card(q, n) {
     const el = h('section', { class: 'card', 'aria-label': `${t('question')} ${n + 1}` });
-    const touch = () => changed(topic, el);
+    const touch = () => changed(q, el);
     const body = [];
 
     if (q.choices) {
@@ -699,8 +654,8 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
     }
 
     const move = (d) => {
-      const list = quiz.questions;
-      [list[n], list[n + d]] = [list[n + d], list[n]];
+      const all = list();
+      [all[n], all[n + d]] = [all[n + d], all[n]];
       attempt = null; save(); redraw();
     };
     const suggest = h('details', { class: 'suggest' }, h('summary', {}, t('suggest')),
@@ -715,33 +670,27 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
         if (at >= 0) box.setSelectionRange(at, at + Starters.BLANK.length);
       }, 'starter')));
 
-    el.append(...[
+    el.append(
       h('div', { class: 'cardhead' },
         h('h2', {}, `${n + 1}. ${t(q.type)}`),
-        field(t('pointsLabel'), h('input', { type: 'number', class: 'points', min: '0', max: '1000', step: '1', value: String(topic.points), oninput: (e) => {
-          const p = Math.max(0, Number(e.target.value) || 0);
-          Core.versions(topic).forEach((v) => { v.points = p; });
-          touch();
-        } }))),
-      ...versionBar(topic, n, q, vi),
+        field(t('pointsLabel'), h('input', { type: 'number', class: 'points', min: '0', max: '1000', step: '1', value: String(q.points), oninput: (e) => { q.points = Math.max(0, Number(e.target.value) || 0); touch(); } }))),
       field(t('question'), area(q.text, (v) => { q.text = v; touch(); }, { id: q.id + '-text' })),
       suggest,
       ...body,
       h('ul', { class: 'problems' }),
       h('div', { class: 'row' },
         h('button', { type: 'button', class: 'quiet', disabled: n === 0, onclick: () => move(-1) }, '↑ ' + t('up')),
-        h('button', { type: 'button', class: 'quiet', disabled: n === quiz.questions.length - 1, onclick: () => move(1) }, '↓ ' + t('down')),
+        h('button', { type: 'button', class: 'quiet', disabled: n === list().length - 1, onclick: () => move(1) }, '↓ ' + t('down')),
         btn(t('copy'), () => {
-          const c = JSON.parse(JSON.stringify(topic));
-          Core.versions(c).forEach((v) => { v.id = Core.newQuestion(v.type).id; });
-          shown[c.id] = vi;
-          quiz.questions.splice(n + 1, 0, c); attempt = null; save(); redraw(Core.versions(c)[vi].id + '-text');
+          const c = JSON.parse(JSON.stringify(q));
+          c.id = Core.newQuestion(q.type).id;
+          list().splice(n + 1, 0, c); attempt = null; save(); redraw(c.id + '-text');
         }, 'quiet'),
         btn(t('delete'), () => {
-          if (Core.versions(topic).some((v) => v.text.trim()) && !confirm(t('confirmDelete'))) return;
-          quiz.questions.splice(n, 1); attempt = null; save(); redraw();
-        }, 'quiet danger'))].filter(Boolean));
-    showProblems(topic, el);
+          if (q.text.trim() && !confirm(t('confirmDelete'))) return;
+          list().splice(n, 1); attempt = null; save(); redraw();
+        }, 'quiet danger')));
+    showProblems(q, el);
     return el;
   }
 
@@ -750,8 +699,7 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
     const number = (key, max) => h('input', { type: 'number', min: '0', max: String(max), value: String(s[key]), oninput: (e) => { s[key] = Math.min(max, Math.max(0, Number(e.target.value) || 0)); changed(); } });
     const picker = h('input', { type: 'file', accept: '.json,application/json', hidden: true, id: 'picker', onchange: (e) => openFile(e.target) });
     return [
-      setPicker(),
-      Core.setCount(quiz) > 1 && h('p', { class: 'hint' }, t('setHint')),
+      setBar(),
       h('div', { class: 'row files' },
         btn(t('save'), () => download((quiz.title.trim().replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 60) || 'quiz') + '.quiz.json', JSON.stringify(quiz, null, 1), 'application/json'), 'primary'),
         btn(t('open'), () => picker.click()),
@@ -760,8 +708,8 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
         btn(t('copyPaper'), () => copyDoc(false)),
         btn(t('copyKey'), () => copyDoc(true)),
         btn(t('newQuiz'), () => {
-          if (quiz.questions.length && !confirm(t('confirmNew'))) return;
-          quiz = Core.newQuiz(); attempt = null; save(); render();
+          if (hasQuestions() && !confirm(t('confirmNew'))) return;
+          quiz = Core.newQuiz(); setIndex = 0; attempt = null; save(); render();
         }, 'quiet'),
         picker),
       h('p', { id: 'copystate', class: 'copystate', role: 'status' }),
@@ -772,11 +720,11 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
         h('details', {}, h('summary', {}, t('rules')),
           field(t('passing'), number('passingScore', 100)),
           )),
-      ...(quiz.questions.length ? quiz.questions.map(card) : [h('p', { class: 'empty' }, t('empty'))]),
+      ...(list().length ? list().map(card) : [h('p', { class: 'empty' }, t('empty'))]),
       h('section', { class: 'adder' }, h('h2', {}, t('add')), h('div', { class: 'row' }, Core.TYPES.map((type) =>
         btn('+ ' + t(type), () => {
           const q = Core.newQuestion(type);
-          quiz.questions.push(q); attempt = null; save(); redraw(q.id + '-text');
+          list().push(q); attempt = null; save(); redraw(q.id + '-text');
         })))),
       h('p', { id: 'totals', class: 'totals', role: 'status' })
     ];
@@ -789,8 +737,8 @@ select { font: inherit; width: 100%; min-height: 44px; border: 1px solid var(--l
   }
 
   function tryView() {
-    if (!quiz.questions.length) return [h('p', { class: 'empty' }, t('tryEmpty'))];
-    const picker = setPicker();
+    const picker = quiz.sets.length > 1 && h('div', { class: 'sets' }, setTabs());
+    if (!list().length) return [picker, h('p', { class: 'empty' }, t('tryEmpty'))];
     const paper = chosenSet();
     if (paper.questions.some(unfinished)) return [picker, h('p', { class: 'empty' }, t('tryUnfinished'))];
     const a = attempt || (attempt = { answers: {}, marks: {}, done: false });

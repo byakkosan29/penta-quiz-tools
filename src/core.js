@@ -1,10 +1,9 @@
-// Quiz rules: data shape, checking, scoring, shuffle. No screen code here,
-// so the future Wi-Fi server can reuse it to check answers.
+// Quiz rules: data shape, sets, checking and scoring. No screen code here.
 (function (root) {
   'use strict';
   const TYPES = ['single', 'multi', 'truefalse', 'short', 'essay'];
 
-  const MAX_VERSIONS = 5;
+  const MAX_SETS = 5;
 
   const uid = () => 'q' + Math.random().toString(36).slice(2, 9);
 
@@ -19,9 +18,9 @@
 
   function newQuiz() {
     return {
-      format: 'penta-quiz', version: 1, title: '', instructions: '',
+      format: 'penta-quiz', version: 2, title: '', instructions: '',
       settings: { timeLimit: 0, passingScore: 70, shuffle: true, oneAttempt: true },
-      questions: []
+      sets: [[]] // Set A, B, C... each its own list of questions
     };
   }
 
@@ -31,7 +30,7 @@
 
   // Turns an opened file into a safe quiz object. Throws if it is not a quiz.
   function load(data) {
-    if (!data || data.format !== 'penta-quiz' || !Array.isArray(data.questions)) throw new Error('notQuiz');
+    if (!data || data.format !== 'penta-quiz' || !(Array.isArray(data.sets) || Array.isArray(data.questions))) throw new Error('notQuiz');
     const s = data.settings || {};
     const quiz = newQuiz();
     quiz.title = str(data.title);
@@ -42,15 +41,20 @@
       shuffle: s.shuffle !== false,
       oneAttempt: s.oneAttempt !== false
     };
-    const valid = (q) => q && TYPES.includes(q.type);
-    quiz.questions = data.questions.filter(valid).map((q) => {
-      const topic = clean(q);
-      const alts = (Array.isArray(q.alts) ? q.alts : []).filter(valid).slice(0, MAX_VERSIONS - 1)
-        .map((a) => ({ ...clean(a), points: topic.points }));
-      if (alts.length) topic.alts = alts;
-      return topic;
-    });
+    const sets = Array.isArray(data.sets) ? data.sets : fromOld(data.questions);
+    quiz.sets = sets.filter(Array.isArray).slice(0, MAX_SETS).map((list) => list.filter(valid).map(clean));
+    if (!quiz.sets.length) quiz.sets = [[]];
     return quiz;
+  }
+
+  const valid = (q) => q && TYPES.includes(q.type);
+
+  // Older files had one list, sometimes with per-question versions in "alts".
+  function fromOld(questions) {
+    const topics = questions.filter(valid).map((q) => [q, ...(Array.isArray(q.alts) ? q.alts.filter(valid) : [])]);
+    const count = Math.min(MAX_SETS, Math.max(1, ...topics.map((all) => all.length)));
+    return Array.from({ length: count }, (_, i) =>
+      topics.map((all) => ({ ...all[i % all.length], points: all[0].points })));
   }
 
   function clean(q) {
@@ -70,19 +74,9 @@
     return out;
   }
 
-  // A question is a topic: version A is the question itself, B, C... are in alts.
-  const versions = (topic) => [topic, ...(topic.alts || [])];
-  const setCount = (quiz) => Math.max(1, ...quiz.questions.map((q) => versions(q).length));
-  // The paper for one set (0 = A). A topic with fewer versions starts again at A.
+  // One set (0 = A) as a plain quiz, ready to check or export.
   function variant(quiz, set) {
-    return {
-      ...quiz,
-      questions: quiz.questions.map((topic) => {
-        const all = versions(topic);
-        const { alts, ...one } = all[set % all.length];
-        return { ...one, points: topic.points };
-      })
-    };
+    return { ...quiz, questions: quiz.sets[set] };
   }
 
   // What is still missing, as message codes the screen translates.
@@ -144,6 +138,6 @@
     return { earned, total, waiting, percent: pct(earned), passed, items };
   }
 
-  const api = { TYPES, MAX_VERSIONS, newQuestion, newQuiz, load, versions, setCount, variant, problems, normalize, checkOne, grade };
+  const api = { TYPES, MAX_SETS, newQuestion, newQuiz, load, variant, problems, normalize, checkOne, grade };
   if (typeof module !== 'undefined') module.exports = api; else root.Core = api;
 })(this);

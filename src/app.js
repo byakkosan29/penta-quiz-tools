@@ -11,7 +11,6 @@
   let quiz = Core.newQuiz();
   try { quiz = Core.load(JSON.parse(store.get(DRAFT))); } catch { /* no draft */ }
   let tab = 'edit', attempt = null, draftOk = true, setIndex = 0;
-  const shown = {}; // topic id -> which version is open
 
   // Text always goes in as text, never as HTML.
   function h(tag, props, ...kids) {
@@ -49,37 +48,47 @@
   }
 
   const unfinished = (q) => Core.problems(q).length > 0;
-  const openVersion = (topic) => Math.min(shown[topic.id] || 0, Core.versions(topic).length - 1);
-  function showProblems(topic, card) {
-    const all = Core.versions(topic);
-    card.querySelector('.problems').replaceChildren(...Core.problems(all[openVersion(topic)]).map((p) => h('li', {}, t(p))));
-    card.querySelectorAll('.version').forEach((b, i) => {
-      const bad = unfinished(all[i]);
-      b.textContent = letter(i) + (bad ? ' !' : '');
-      b.setAttribute('aria-label', `${t('version')} ${letter(i)}${bad ? ', ' + t('notDone') : ''}`);
-    });
-    card.classList.toggle('unfinished', all.some(unfinished));
+  const list = () => quiz.sets[setIndex]; // questions of the open set
+  const hasQuestions = () => quiz.sets.some((s) => s.length);
+  function showProblems(q, card) {
+    const found = Core.problems(q);
+    card.querySelector('.problems').replaceChildren(...found.map((p) => h('li', {}, t(p))));
+    card.classList.toggle('unfinished', found.length > 0);
   }
   function showTotals() {
     const el = document.getElementById('totals');
-    const points = quiz.questions.reduce((s, q) => s + q.points, 0);
-    const bad = quiz.questions.filter((q) => Core.versions(q).some(unfinished)).length;
-    el.textContent = t('total', { n: quiz.questions.length, p: points }) +
+    const points = list().reduce((s, q) => s + q.points, 0);
+    const bad = list().filter(unfinished).length;
+    el.textContent = (quiz.sets.length > 1 ? `${t('set')} ${letter(setIndex)}: ` : '') +
+      t('total', { n: list().length, p: points }) +
       (bad ? ' · ' + t('unfinished', { n: bad }) : '') + (draftOk ? '' : ' · ' + t('draftFail'));
   }
 
-  // The chosen set as a plain quiz, with "Set B" in its title.
+  // The open set as a plain quiz, with "Set B" in its title.
   function chosenSet() {
     const paper = Core.variant(quiz, setIndex);
-    if (Core.setCount(quiz) > 1) paper.title = `${quiz.title || t('untitled')} - ${t('set')} ${letter(setIndex)}`;
+    if (quiz.sets.length > 1) paper.title = `${quiz.title || t('untitled')} - ${t('set')} ${letter(setIndex)}`;
     return paper;
   }
-  function setPicker() {
-    const count = Core.setCount(quiz);
-    setIndex = Math.min(setIndex, count - 1);
-    if (count === 1) return null;
-    return h('fieldset', { class: 'sets' }, h('legend', {}, t('set')), Array.from({ length: count }, (_, i) =>
-      h('label', {}, h('input', { type: 'radio', name: 'set', id: 'set-' + i, checked: i === setIndex, onchange: () => { setIndex = i; attempt = null; redraw('set-' + i); } }), ' ' + letter(i))));
+  function openSet(i) {
+    setIndex = i; attempt = null; redraw('set-' + i);
+  }
+  const setTabs = () => quiz.sets.map((_, i) => h('button', {
+    type: 'button', class: 'settab', id: 'set-' + i, 'aria-pressed': String(i === setIndex), onclick: () => openSet(i)
+  }, `${t('set')} ${letter(i)}`));
+  // Add, copy and remove whole sets.
+  function setBar() {
+    const room = quiz.sets.length < Core.MAX_SETS;
+    const add = (questions) => { quiz.sets.push(questions); save(); openSet(quiz.sets.length - 1); };
+    return h('section', { class: 'setbar' },
+      h('div', { class: 'sets' }, setTabs(), room && btn(t('addSet'), () => add([]))),
+      h('div', { class: 'sets' },
+        room && btn(t('copySet'), () => add(list().map((q) => ({ ...JSON.parse(JSON.stringify(q)), id: Core.newQuestion(q.type).id }))), 'quiet'),
+        quiz.sets.length > 1 && btn(t('removeSet'), () => {
+          if (list().length && !confirm(t('confirmSet'))) return;
+          quiz.sets.splice(setIndex, 1); save(); openSet(Math.max(0, setIndex - 1));
+        }, 'quiet danger')),
+      h('p', { class: 'hint' }, t('setHint')));
   }
 
   function download(name, data, type) {
@@ -113,54 +122,13 @@
     if (!file) return;
     let next;
     try { next = Core.load(JSON.parse(await file.text())); } catch { alert(t('notQuiz')); return; }
-    if (quiz.questions.length && !confirm(t('confirmOpen'))) return;
-    quiz = next; attempt = null; save(); render();
+    if (hasQuestions() && !confirm(t('confirmOpen'))) return;
+    quiz = next; setIndex = 0; attempt = null; save(); render();
   }
 
-  // Version controls of one topic: tabs A, B, C, add, remove, and the type.
-  function versionBar(topic, n, q, vi) {
-    const count = Core.versions(topic).length;
-    const done = (focus) => { attempt = null; save(); redraw(focus); };
-    const tabs = count > 1 ? Core.versions(topic).map((v, i) => h('button', {
-      type: 'button', class: 'version', id: `${topic.id}-v${i}`, 'aria-pressed': String(i === vi),
-      onclick: () => { shown[topic.id] = i; redraw(`${topic.id}-v${i}`); }
-    }, letter(i))) : [];
-    const add = count < Core.MAX_VERSIONS && btn(t('addVersion'), () => {
-      const next = { ...Core.newQuestion(q.type), points: topic.points };
-      topic.alts = [...(topic.alts || []), next];
-      shown[topic.id] = count;
-      done(next.id + '-text');
-    }, 'quiet');
-    const remove = count > 1 && btn(t('removeVersion'), () => {
-      if (q.text.trim() && !confirm(t('confirmVersion'))) return;
-      const all = Core.versions(topic).filter((_, i) => i !== vi);
-      const first = all[0], rest = all.slice(1);
-      delete first.alts;
-      if (rest.length) first.alts = rest;
-      shown[first.id] = Math.max(0, vi - 1);
-      quiz.questions[n] = first;
-      done();
-    }, 'quiet danger');
-    const type = count > 1 && h('select', { id: q.id + '-type', onchange: (e) => {
-      const old = q.choices ? q.choices.some((c) => c.trim()) : unfinished(q) === false;
-      const keep = q.choices && ['single', 'multi'].includes(e.target.value);
-      if (old && !keep && !confirm(t('confirmType'))) { e.target.value = q.type; return; }
-      const next = { ...Core.newQuestion(e.target.value), id: q.id, text: q.text, points: topic.points };
-      if (keep) { next.choices = q.choices; next.correct = e.target.value === 'single' ? q.correct.slice(0, 1) : q.correct; }
-      if (vi === 0) { if (topic.alts) next.alts = topic.alts; quiz.questions[n] = next; } else topic.alts[vi - 1] = next;
-      done(q.id + '-type');
-    } }, Core.TYPES.map((v) => h('option', { value: v, selected: v === q.type }, t(v))));
-    const sets = Core.setCount(quiz);
-    const repeats = [];
-    for (let i = count; i < sets; i++) repeats.push(h('p', { class: 'hint' }, t('repeats', { s: letter(i), v: letter(i % count) })));
-    return [h('div', { class: 'versions' }, tabs, add, remove), type && field(t('versionType'), type), ...repeats];
-  }
-
-  function card(topic, n) {
-    const vi = openVersion(topic);
-    const q = Core.versions(topic)[vi];
+  function card(q, n) {
     const el = h('section', { class: 'card', 'aria-label': `${t('question')} ${n + 1}` });
-    const touch = () => changed(topic, el);
+    const touch = () => changed(q, el);
     const body = [];
 
     if (q.choices) {
@@ -201,8 +169,8 @@
     }
 
     const move = (d) => {
-      const list = quiz.questions;
-      [list[n], list[n + d]] = [list[n + d], list[n]];
+      const all = list();
+      [all[n], all[n + d]] = [all[n + d], all[n]];
       attempt = null; save(); redraw();
     };
     const suggest = h('details', { class: 'suggest' }, h('summary', {}, t('suggest')),
@@ -217,33 +185,27 @@
         if (at >= 0) box.setSelectionRange(at, at + Starters.BLANK.length);
       }, 'starter')));
 
-    el.append(...[
+    el.append(
       h('div', { class: 'cardhead' },
         h('h2', {}, `${n + 1}. ${t(q.type)}`),
-        field(t('pointsLabel'), h('input', { type: 'number', class: 'points', min: '0', max: '1000', step: '1', value: String(topic.points), oninput: (e) => {
-          const p = Math.max(0, Number(e.target.value) || 0);
-          Core.versions(topic).forEach((v) => { v.points = p; });
-          touch();
-        } }))),
-      ...versionBar(topic, n, q, vi),
+        field(t('pointsLabel'), h('input', { type: 'number', class: 'points', min: '0', max: '1000', step: '1', value: String(q.points), oninput: (e) => { q.points = Math.max(0, Number(e.target.value) || 0); touch(); } }))),
       field(t('question'), area(q.text, (v) => { q.text = v; touch(); }, { id: q.id + '-text' })),
       suggest,
       ...body,
       h('ul', { class: 'problems' }),
       h('div', { class: 'row' },
         h('button', { type: 'button', class: 'quiet', disabled: n === 0, onclick: () => move(-1) }, '↑ ' + t('up')),
-        h('button', { type: 'button', class: 'quiet', disabled: n === quiz.questions.length - 1, onclick: () => move(1) }, '↓ ' + t('down')),
+        h('button', { type: 'button', class: 'quiet', disabled: n === list().length - 1, onclick: () => move(1) }, '↓ ' + t('down')),
         btn(t('copy'), () => {
-          const c = JSON.parse(JSON.stringify(topic));
-          Core.versions(c).forEach((v) => { v.id = Core.newQuestion(v.type).id; });
-          shown[c.id] = vi;
-          quiz.questions.splice(n + 1, 0, c); attempt = null; save(); redraw(Core.versions(c)[vi].id + '-text');
+          const c = JSON.parse(JSON.stringify(q));
+          c.id = Core.newQuestion(q.type).id;
+          list().splice(n + 1, 0, c); attempt = null; save(); redraw(c.id + '-text');
         }, 'quiet'),
         btn(t('delete'), () => {
-          if (Core.versions(topic).some((v) => v.text.trim()) && !confirm(t('confirmDelete'))) return;
-          quiz.questions.splice(n, 1); attempt = null; save(); redraw();
-        }, 'quiet danger'))].filter(Boolean));
-    showProblems(topic, el);
+          if (q.text.trim() && !confirm(t('confirmDelete'))) return;
+          list().splice(n, 1); attempt = null; save(); redraw();
+        }, 'quiet danger')));
+    showProblems(q, el);
     return el;
   }
 
@@ -252,8 +214,7 @@
     const number = (key, max) => h('input', { type: 'number', min: '0', max: String(max), value: String(s[key]), oninput: (e) => { s[key] = Math.min(max, Math.max(0, Number(e.target.value) || 0)); changed(); } });
     const picker = h('input', { type: 'file', accept: '.json,application/json', hidden: true, id: 'picker', onchange: (e) => openFile(e.target) });
     return [
-      setPicker(),
-      Core.setCount(quiz) > 1 && h('p', { class: 'hint' }, t('setHint')),
+      setBar(),
       h('div', { class: 'row files' },
         btn(t('save'), () => download((quiz.title.trim().replace(/[\\/:*?"<>|]+/g, ' ').slice(0, 60) || 'quiz') + '.quiz.json', JSON.stringify(quiz, null, 1), 'application/json'), 'primary'),
         btn(t('open'), () => picker.click()),
@@ -262,8 +223,8 @@
         btn(t('copyPaper'), () => copyDoc(false)),
         btn(t('copyKey'), () => copyDoc(true)),
         btn(t('newQuiz'), () => {
-          if (quiz.questions.length && !confirm(t('confirmNew'))) return;
-          quiz = Core.newQuiz(); attempt = null; save(); render();
+          if (hasQuestions() && !confirm(t('confirmNew'))) return;
+          quiz = Core.newQuiz(); setIndex = 0; attempt = null; save(); render();
         }, 'quiet'),
         picker),
       h('p', { id: 'copystate', class: 'copystate', role: 'status' }),
@@ -274,11 +235,11 @@
         h('details', {}, h('summary', {}, t('rules')),
           field(t('passing'), number('passingScore', 100)),
           )),
-      ...(quiz.questions.length ? quiz.questions.map(card) : [h('p', { class: 'empty' }, t('empty'))]),
+      ...(list().length ? list().map(card) : [h('p', { class: 'empty' }, t('empty'))]),
       h('section', { class: 'adder' }, h('h2', {}, t('add')), h('div', { class: 'row' }, Core.TYPES.map((type) =>
         btn('+ ' + t(type), () => {
           const q = Core.newQuestion(type);
-          quiz.questions.push(q); attempt = null; save(); redraw(q.id + '-text');
+          list().push(q); attempt = null; save(); redraw(q.id + '-text');
         })))),
       h('p', { id: 'totals', class: 'totals', role: 'status' })
     ];
@@ -291,8 +252,8 @@
   }
 
   function tryView() {
-    if (!quiz.questions.length) return [h('p', { class: 'empty' }, t('tryEmpty'))];
-    const picker = setPicker();
+    const picker = quiz.sets.length > 1 && h('div', { class: 'sets' }, setTabs());
+    if (!list().length) return [picker, h('p', { class: 'empty' }, t('tryEmpty'))];
     const paper = chosenSet();
     if (paper.questions.some(unfinished)) return [picker, h('p', { class: 'empty' }, t('tryUnfinished'))];
     const a = attempt || (attempt = { answers: {}, marks: {}, done: false });

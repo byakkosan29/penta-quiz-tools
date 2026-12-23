@@ -1,6 +1,6 @@
 # Penta Quiz Tools
 
-Write quizzes with an answer key and versions, check them, and export them. Running the test is done elsewhere. Indonesian and English. Works offline.
+Write quizzes with an answer key in separate sets, check them, and export them. Running the test is done elsewhere. Indonesian and English. Works offline.
 
 ## Use
 Download `Quiz-Maker.html` and open it in Chrome or Edge.
@@ -16,8 +16,8 @@ Download `Quiz-Maker.html` and open it in Chrome or Edge.
 
 Nothing is sent to the internet by the app. A draft stays in the browser on that device.
 
-## Versions and sets
-Each question is a topic. Press **+ Version** to write another version of it (up to 5, any question type, same points). **Set** A uses version A of every topic, Set B uses version B. A topic with fewer versions repeats them. Choose the set before you download, copy or try.
+## Sets
+A quiz can have up to 5 sets (A, B, C...). Each set has its own questions. Press **+ Set** for an empty one or **Copy this set** to start from the open one. Word, Google Docs and Try use the open set, and each set has its own answer key.
 
 ## For developers
 `node build.mjs` after any change in `src/`. Tests: `python3 -m pytest -q` (Node 18+, Playwright).

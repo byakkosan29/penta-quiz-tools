@@ -8,36 +8,37 @@ const Core = require('../src/core.js'), Docx = require('../src/docx.js'), I18n =
 const Starters = require('../src/starters.js');
 
 const q = (type, extra) => ({ ...Core.newQuestion(type), text: 'Q', ...extra });
-const sample = () => ({ ...Core.newQuiz(), title: 'T <&>', questions: [
+const sample = () => ({ ...Core.newQuiz(), title: 'T <&>', sets: [[
   q('single', { id: 'a', choices: ['x', 'y'], correct: [1] }),
   q('multi', { id: 'b', choices: ['x', 'y', 'z'], correct: [0, 2], points: 2 }),
   q('truefalse', { id: 'c', correct: false }),
   q('short', { id: 'd', accepted: ['1,5 meter', 'SECRETKEY'] }),
   q('essay', { id: 'e', guide: 'GUIDETEXT' })
-] });
+]] });
+const setA = () => Core.variant(sample(), 0);
 const good = { a: [1], b: [2, 0], c: false, d: '  1.5  Meter. ', e: 'long' };
 
 test('all right, essay waits for marks', () => {
-  const r = Core.grade(sample(), good);
+  const r = Core.grade(setA(), good);
   assert.deepEqual([r.earned, r.total, r.waiting, r.passed], [5, 10, 5, null]);
 });
 test('essay mark decides pass, and is capped', () => {
-  assert.equal(Core.grade(sample(), good, { e: 99 }).earned, 10);
-  assert.equal(Core.grade(sample(), good, { e: 2 }).passed, true);
-  assert.equal(Core.grade(sample(), good, { e: 1 }).passed, false);
+  assert.equal(Core.grade(setA(), good, { e: 99 }).earned, 10);
+  assert.equal(Core.grade(setA(), good, { e: 2 }).passed, true);
+  assert.equal(Core.grade(setA(), good, { e: 1 }).passed, false);
 });
 test('wrong, partial and empty answers get 0', () => {
-  const r = Core.grade(sample(), { a: [0], b: [0], c: 'false', d: '15 meter' });
+  const r = Core.grade(setA(), { a: [0], b: [0], c: 'false', d: '15 meter' });
   assert.equal(r.earned, 0);
   assert.equal(r.passed, false);
-  assert.equal(Core.grade(sample(), {}).earned, 0);
+  assert.equal(Core.grade(setA(), {}).earned, 0);
 });
 test('thousands separator is not read as a decimal', () => {
   assert.notEqual(Core.normalize('1,500'), Core.normalize('1.500x'));
   assert.equal(Core.normalize('1,500'), '1,500');
 });
 test('problems are reported', () => {
-  assert.deepEqual(sample().questions.flatMap(Core.problems), []);
+  assert.deepEqual(setA().questions.flatMap(Core.problems), []);
   assert.ok(Core.problems(Core.newQuestion('single')).includes('noCorrect'));
   assert.ok(Core.problems(q('single', { choices: ['a', 'A '], correct: [0] })).includes('sameChoice'));
 });
@@ -47,29 +48,31 @@ test('save then open keeps the quiz; bad files are refused', () => {
   assert.throws(() => Core.load({ hello: 1 }));
   assert.throws(() => Core.load(null));
   const odd = Core.load({ format: 'penta-quiz', questions: [null, { type: 'x' }, { type: 'single', correct: [9] }] });
-  assert.equal(odd.questions.length, 1);
-  assert.deepEqual(odd.questions[0].correct, []);
+  assert.equal(odd.sets[0].length, 1);
+  assert.deepEqual(odd.sets[0][0].correct, []);
 });
-test('versions: saved, opened, and picked per set', () => {
+test('each set is its own list of questions', () => {
   const quiz = sample();
-  quiz.questions[0].alts = [q('short', { id: 'a2', accepted: ['SETBANSWER'], points: 9 })];
-  quiz.questions[1].alts = [q('truefalse', { id: 'b2', correct: true }), q('essay', { id: 'b3', guide: 'g' })];
+  quiz.sets.push([q('short', { id: 'z', accepted: ['SETBANSWER'], points: 3 })]);
   const opened = Core.load(JSON.parse(JSON.stringify(quiz)));
-  assert.equal(Core.setCount(opened), 3);
-  const ids = (set) => Core.variant(opened, set).questions.map((x) => x.id);
-  assert.deepEqual(ids(0), ['a', 'b', 'c', 'd', 'e']);
-  assert.deepEqual(ids(1), ['a2', 'b2', 'c', 'd', 'e']);
-  assert.deepEqual(ids(2), ['a', 'b3', 'c', 'd', 'e']);
-  for (const set of [0, 1, 2]) assert.equal(Core.grade(Core.variant(opened, set), {}).total, 10);
+  assert.deepEqual(opened, quiz);
+  assert.equal(Core.grade(Core.variant(opened, 0), {}).total, 10);
+  assert.equal(Core.grade(Core.variant(opened, 1), {}).total, 3);
   const t = I18n.make('en');
-  assert.ok(!Docx.plain(Core.variant(opened, 1), t, false).includes('SETBANSWER'));
-  assert.ok(Docx.plain(Core.variant(opened, 1), t, true).includes('SETBANSWER'));
   assert.ok(!Docx.plain(Core.variant(opened, 0), t, true).includes('SETBANSWER'));
-  quiz.questions[0].alts = Array.from({ length: 9 }, () => q('short'));
-  assert.equal(Core.setCount(Core.load(quiz)), Core.MAX_VERSIONS);
+  assert.ok(Docx.plain(Core.variant(opened, 1), t, true).includes('SETBANSWER'));
+  quiz.sets = Array.from({ length: 9 }, () => []);
+  assert.equal(Core.load(quiz).sets.length, Core.MAX_SETS);
+});
+test('older files open: one list, or per-question versions', () => {
+  const old = (questions) => Core.load({ format: 'penta-quiz', version: 1, questions });
+  assert.equal(old([q('short', { id: 'a' })]).sets.length, 1);
+  const two = old([q('short', { id: 'a', points: 4, alts: [q('truefalse', { id: 'a2' })] }), q('essay', { id: 'b' })]);
+  assert.deepEqual(two.sets.map((s) => s.map((x) => x.id)), [['a', 'b'], ['a2', 'b']]);
+  assert.equal(two.sets[1][0].points, 4);
 });
 test('question paper has no answers; answer key has them', () => {
-  const t = I18n.make('en'), text = (key) => Buffer.from(Docx.build(sample(), t, key)).toString('utf8');
+  const t = I18n.make('en'), text = (key) => Buffer.from(Docx.build(setA(), t, key)).toString('utf8');
   for (const secret of ['SECRETKEY', 'GUIDETEXT', '✔']) {
     assert.ok(!text(false).includes(secret), secret + ' leaked');
     assert.ok(text(true).includes(secret), secret + ' missing');
@@ -80,11 +83,11 @@ test('Google Docs copy: same rule, no answers on the question paper', () => {
   const t = I18n.make('en');
   for (const make of [Docx.html, Docx.plain]) {
     for (const secret of ['SECRETKEY', 'GUIDETEXT', '✔']) {
-      assert.ok(!make(sample(), t, false).includes(secret), secret + ' leaked');
-      assert.ok(make(sample(), t, true).includes(secret), secret + ' missing');
+      assert.ok(!make(setA(), t, false).includes(secret), secret + ' leaked');
+      assert.ok(make(setA(), t, true).includes(secret), secret + ' missing');
     }
   }
-  assert.ok(Docx.html(sample(), t, false).includes('T &lt;&amp;&gt;'));
+  assert.ok(Docx.html(setA(), t, false).includes('T &lt;&amp;&gt;'));
 });
 test('every type has starters in both languages, and a blank must be filled', () => {
   for (const type of Core.TYPES) {
